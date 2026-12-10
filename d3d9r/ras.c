@@ -383,8 +383,10 @@ static int try_reset(Ras *r, unsigned long id)
     return 1;
 }
 
+void movie_test_hook(unsigned long id);
 long TC SLOT(ras, 66)(void *self, unsigned long id)                      /* ShowScene */
 {
+    movie_test_hook(id);
     GEScreenRecord *rc = rec(R, id);
     DevState *s = dst(R, id);
     rc->frames++;

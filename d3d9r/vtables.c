@@ -7,8 +7,8 @@ extern void ras_s4(void);
 extern void ras_s5(void);
 extern void ras_s6(void);
 extern void ras_s7(void);
-extern void def_ras_8(void);
-extern void def_ras_9(void);
+extern void ras_s8(void);
+extern void ras_s9(void);
 extern void ras_s10(void);
 extern void ras_s11(void);
 extern void ras_s12(void);
@@ -174,14 +174,14 @@ extern void pa_s6(void);
 extern void pa_s7(void);
 extern void pa_s8(void);
 extern void pa_s9(void);
-extern void def_mov_0(void);
-extern void def_mov_1(void);
-extern void def_mov_2(void);
-extern void def_mov_3(void);
-extern void def_mov_4(void);
-extern void def_mov_5(void);
-extern void def_mov_6(void);
-extern void def_mov_7(void);
+extern void mov_s0(void);
+extern void mov_s1(void);
+extern void mov_s2(void);
+extern void mov_s3(void);
+extern void mov_s4(void);
+extern void mov_s5(void);
+extern void mov_s6(void);
+extern void mov_s7(void);
 extern void dd7_m0(void);
 extern void dd7_m1(void);
 extern void dd7_m2(void);
@@ -320,8 +320,8 @@ void *ras_vtbl[82] = {
     (void *)ras_s5,
     (void *)ras_s6,
     (void *)ras_s7,
-    (void *)def_ras_8,
-    (void *)def_ras_9,
+    (void *)ras_s8,
+    (void *)ras_s9,
     (void *)ras_s10,
     (void *)ras_s11,
     (void *)ras_s12,
@@ -506,14 +506,14 @@ void *pa_vtbl[10] = {
 };
 
 void *mov_vtbl[8] = {
-    (void *)def_mov_0,
-    (void *)def_mov_1,
-    (void *)def_mov_2,
-    (void *)def_mov_3,
-    (void *)def_mov_4,
-    (void *)def_mov_5,
-    (void *)def_mov_6,
-    (void *)def_mov_7
+    (void *)mov_s0,
+    (void *)mov_s1,
+    (void *)mov_s2,
+    (void *)mov_s3,
+    (void *)mov_s4,
+    (void *)mov_s5,
+    (void *)mov_s6,
+    (void *)mov_s7
 };
 
 void *dd7_vtbl[30] = {
