@@ -161,6 +161,9 @@ void surf_destroy(Surf *s);
 static void surf_free(Surf *s)
 {
     if (s->rt) rt_unlink(s);
+    for (int i = 0; i < MAX_SCREENS; i++)         /* IDirect3DDevice7::GetTexture must not hand it out */
+        for (int k = 0; k < 2; k++)
+            if (g_ras.st[i].d7tex_com[k] == (void *)&s->dds_obj) g_ras.st[i].d7tex_com[k] = NULL;
     if (s->attached && s->attached->parent == (s->parent ? s->parent : s)) {
         Surf *a = s->attached;
         s->attached = NULL;

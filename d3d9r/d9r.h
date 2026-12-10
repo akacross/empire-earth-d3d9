@@ -141,6 +141,7 @@ typedef struct DevState {
     void *d7tex;                 /* texture bound through the IDirect3DDevice7 stand-in, until the engine binds one */
     int frame_cleared;
     DWORD vp2d[2];               /* viewport size the loaded 2D projection was built for */
+    void *d7tex_com[2];          /* surfaces bound through IDirect3DDevice7::SetTexture, for GetTexture */
 } DevState;
 
 /* DX7's per-screen state object (0x74 bytes), kept for code that reads it: rasterizer +0x6c[id] */
