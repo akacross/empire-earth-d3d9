@@ -100,6 +100,7 @@ void fmt_pf(uint32_t fmt, uint32_t pf[8])
 
 static void sync_cpu_(Surf *s, int line);
 #define sync_cpu(s) sync_cpu_((s), __LINE__)
+static int g_via_line;                             /* caller of view_of/cpu_blit, for the read-back log */
 static void rt_unlink(Surf *s);
 static void surf_free(Surf *s);
 
@@ -287,14 +288,14 @@ static void sync_cpu_(Surf *s, int line)
     s->gpu_valid = 0;
     {   /* which path pulls GPU copies back (a read-back each time): logged for the perf notes */
         static int lines[8]; static unsigned counts[8];
-        int k = 0;
-        while (k < 8 && lines[k] && lines[k] != line) k++;
+        int k = 0, key = line * 10000 + g_via_line;
+        while (k < 8 && lines[k] && lines[k] != key) k++;
         if (k < 8) {
-            lines[k] = line;
+            lines[k] = key;
             unsigned c = ++counts[k];
             if (c <= 2 || c == 100 || c == 1000 || c % 10000 == 0)
-                d9log("read-back of GPU copy (surface.c:%d, call %u): %p %ux%u ck %d", line, c, (void *)s,
-                      s->desc.width, s->desc.height, s->has_ck);
+                d9log("read-back of GPU copy (surface.c:%d via %d, call %u): %p %ux%u ck %d kind %d", line, g_via_line, c,
+                      (void *)s, s->desc.width, s->desc.height, s->has_ck, s->kind);
         }
     }
     DevState *ds = NULL;
@@ -412,7 +413,9 @@ static void clip_rect(RECT *r, uint32_t w, uint32_t h)
 }
 
 static long cpu_blit_(Surf *src, const RECT *sr, Surf *dst, const RECT *dr, int use_ck);
-static long cpu_blit(Surf *src, const RECT *sr, Surf *dst, const RECT *dr, int use_ck)
+static long cpu_blit(Surf *src, const RECT *sr, Surf *dst, const RECT *dr, int use_ck);
+#define cpu_blit(a, b, c, d, e) (g_via_line = __LINE__, cpu_blit((a), (b), (c), (d), (e)))
+static long (cpu_blit)(Surf *src, const RECT *sr, Surf *dst, const RECT *dr, int use_ck)
 {
     LONGLONG t0 = prof_now();
     long rv = cpu_blit_(src, sr, dst, dr, use_ck);
@@ -491,6 +494,7 @@ static long fill_(Surf *s, const RECT *r0, const GEColor *c, float a)
         return ras_fill_back(s, r0, argb);
     }
     View v; D3DLOCKED_RECT lr;
+    g_via_line = __LINE__;
     if (!view_of(s, &v, &lr, 1)) return GE_FAIL;
     RECT r = r0 ? *r0 : (RECT){0, 0, (LONG)v.w, (LONG)v.h};
     clip_rect(&r, v.w, v.h);
@@ -631,6 +635,7 @@ long surf_copy(Surf *src, const RECT *sr, Surf *dst, const RECT *dr, int use_ck)
 long surf_fill_packed(Surf *s, const RECT *r0, uint32_t px)
 {
     View v; D3DLOCKED_RECT lr;
+    g_via_line = __LINE__;
     int k = view_of(s, &v, &lr, 1);
     if (!k) return GE_FAIL;
     RECT r = r0 ? *r0 : (RECT){0, 0, (LONG)v.w, (LONG)v.h};
