@@ -95,3 +95,19 @@ See `layouts/ge_layout.h` and the header of `d3d9r/model.c`. Summary:
   expanded to D3DVERTEX_STD_COLOR with white colour.
 - Observed in a Prehistoric skirmish: every node passed the engine's visibility test, no node had
   children, nothing used LOD > 0, ~21% of draws blended two frames, ~2.2 DrawSky calls per frame.
+
+## Water and terrain overlays (2026-12-10)
+
+- Terrain mesh: tile rows at 0x18f480 {first, count, ptr} with 0x1905dc row count (tile validity for
+  DrawTerrainHighlight); the vertex window is 101 rows high, so k = (col - col0)*101 + (row - row0).
+- DrawWater: water materials at mesh+0x50..0x54, 0x34 bytes each (texture first; lists at +0x14 drawn
+  with CLIPPING FALSE and +0x24 with CLIPPING TRUE); counts go to screen record +0x330.
+- DrawTerrainHighlight rect order is {bottom, left, right, top}, colour = alpha<<24 | rgb.
+- Who calls the overlay slots (EE-AOC.exe world draw around 0x5136d3, rasterizer pointer 0x931910):
+  - DrawTerrainGrid (vt+0x64) only when a debug flag is set.
+  - DrawGridLines (vt+0x5c) when the segment vector at 0x9290a0 is non-empty. It is copied from
+    terrain mesh +0x1955dc each frame (0x5126bd). Texture 0x9293f4 = "textures\AreaEffect", v at 0x8e9330.
+    So it is the area-effect outline drawn on the tile grid (selected unit or building with an area
+    effect).
+  - Draw3DLine (vt+0x58) for each 0x18-byte entry at 0x929054 (built at 0x50bba4, same AreaEffect
+    texture): the free-form area-effect outline.

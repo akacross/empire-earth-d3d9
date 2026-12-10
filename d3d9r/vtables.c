@@ -17,16 +17,16 @@ extern void ras_s14(void);
 extern void ras_s15(void);
 extern void ras_s16(void);
 extern void ras_s17(void);
-extern void def_ras_18(void);
+extern void ras_s18(void);
 extern void ras_s19(void);
 extern void ras_s20(void);
 extern void ras_s21(void);
-extern void def_ras_22(void);
-extern void def_ras_23(void);
+extern void ras_s22(void);
+extern void ras_s23(void);
 extern void ras_s24(void);
-extern void def_ras_25(void);
-extern void def_ras_26(void);
-extern void def_ras_27(void);
+extern void ras_s25(void);
+extern void ras_s26(void);
+extern void ras_s27(void);
 extern void ras_s28(void);
 extern void ras_s29(void);
 extern void ras_s30(void);
@@ -45,7 +45,7 @@ extern void ras_s42(void);
 extern void ras_s43(void);
 extern void ras_s44(void);
 extern void ras_s45(void);
-extern void def_ras_46(void);
+extern void ras_s46(void);
 extern void ras_s47(void);
 extern void ras_s48(void);
 extern void ras_s49(void);
@@ -330,16 +330,16 @@ void *ras_vtbl[82] = {
     (void *)ras_s15,
     (void *)ras_s16,
     (void *)ras_s17,
-    (void *)def_ras_18,
+    (void *)ras_s18,
     (void *)ras_s19,
     (void *)ras_s20,
     (void *)ras_s21,
-    (void *)def_ras_22,
-    (void *)def_ras_23,
+    (void *)ras_s22,
+    (void *)ras_s23,
     (void *)ras_s24,
-    (void *)def_ras_25,
-    (void *)def_ras_26,
-    (void *)def_ras_27,
+    (void *)ras_s25,
+    (void *)ras_s26,
+    (void *)ras_s27,
     (void *)ras_s28,
     (void *)ras_s29,
     (void *)ras_s30,
@@ -358,7 +358,7 @@ void *ras_vtbl[82] = {
     (void *)ras_s43,
     (void *)ras_s44,
     (void *)ras_s45,
-    (void *)def_ras_46,
+    (void *)ras_s46,
     (void *)ras_s47,
     (void *)ras_s48,
     (void *)ras_s49,
