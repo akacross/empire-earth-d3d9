@@ -420,6 +420,19 @@ static long (cpu_blit)(Surf *src, const RECT *sr, Surf *dst, const RECT *dr, int
     LONGLONG t0 = prof_now();
     long rv = cpu_blit_(src, sr, dst, dr, use_ck);
     prof_add(P_CPUBLIT, t0, (uint32_t)((dr->right - dr->left) * (dr->bottom - dr->top)));
+    {   /* which call sites and sizes do CPU blits (perf notes) */
+        static int keys[16]; static unsigned counts[16];
+        int k = 0, key = g_via_line * 100000 + (int)(dr->right - dr->left) * 300 + (int)(dr->bottom - dr->top);
+        while (k < 16 && keys[k] && keys[k] != key) k++;
+        if (k < 16) {
+            keys[k] = key;
+            unsigned c = ++counts[k];
+            if (c <= 1 || c == 100 || c == 1000 || c % 10000 == 0)
+                d9log("cpu_blit (surface.c:%d, call %u): %ldx%ld kinds %d->%d ck %d/%d src %ux%u", g_via_line, c,
+                      dr->right - dr->left, dr->bottom - dr->top, src->kind, dst->kind, use_ck, src->has_ck,
+                      src->desc.width, src->desc.height);
+        }
+    }
     if ((src->kind == SK_BACK || dst->kind == SK_BACK)) {
         static int n;
         if (n++ < 5) d9log("cpu_blit involving the back buffer: %p(kind %d) -> %p(kind %d) %ldx%ld", (void *)src, src->kind,
