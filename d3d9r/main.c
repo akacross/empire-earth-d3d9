@@ -44,7 +44,7 @@ void d9_unimpl(int code, void *self)
 static LONGLONG g_qpf, g_win_start, g_last_frame;
 static LONGLONG g_pt[P_NCAT]; static uint32_t g_pn[P_NCAT]; static uint64_t g_pa[P_NCAT];
 static uint32_t g_frames, g_windows;
-static const char *const PNAME[P_NCAT] = {"upload", "cpublit", "gpublit", "lockback", "dcback", "text", "present", "fill"};
+static const char *const PNAME[P_NCAT] = {"upload", "cpublit", "gpublit", "lockback", "dcback", "text", "present", "fill", "model"};
 
 LONGLONG prof_now(void) { LARGE_INTEGER t; QueryPerformanceCounter(&t); return t.QuadPart; }
 void prof_add(int cat, LONGLONG t0, uint32_t amount)
@@ -134,6 +134,10 @@ static int bind_engine(void)
     B(Plane_IsBelow, "?IsPointOnOrBelowPlane@GE3DPlane@@QBE_NABVGE3DPoint@@@Z");
     B(Xform_ApplyPt, "?Apply@GETransformation@@QBEXABVGE3DPoint@@AAV2@@Z");
     B(Mesh_VisibleRows, "?GetNumVisibleTileRows@GETerrainMesh@@QBEKXZ");
+    B(Ras_IsPerspModelVisible, "?IsPerspectiveModelVisible@GERasterizer@@IAEXPAVGEModel@@MPAVGEViewport@@AAVGETransformation@@AA_N3@Z");
+    B(Ras_IsOrthoModelVisible, "?IsOrthographicModelVisible@GERasterizer@@IAEXPAVGEModel@@PAVGEViewport@@AAVGETransformation@@AA_N3@Z");
+    B(Ras_GetPixelSize, "?GetPixelSize@GERasterizer@@QAEMPAVGEModel@@PAVGEViewport@@AAVGETransformation@@M_N@Z");
+    B(Ras_sTransformStack, "?sTransformStack@GERasterizer@@1V?$vector@UTransformStack@GERasterizer@@V?$allocator@UTransformStack@GERasterizer@@@std@@@std@@A");
     B(FontBitmap_Draw, "?Draw@GEFontBitmap@@QAEJPAVGEText@@ABVGERectangle@@PAVGERasterizer@@K@Z");
     B(Window_GetClientOrigin, "?GetClientOrigin@GEWindow@@QAEABVGE2DPoint@@XZ");
     B(TMGetTime, "?TMGetTime@@YAKXZ");

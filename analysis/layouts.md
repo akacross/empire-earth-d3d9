@@ -77,3 +77,21 @@ fields read through the header with the engine's own exported getters.
 
 **Success criterion:** menus and in-game HUD render correctly over a black world, with no
 crash, and the stub-style log shows every slot that was hit and left unimplemented.
+
+## GEModel / GEMaterial (2026-12-10, from DX7Rasterizer::DrawModelHierarchy 0x1000432e)
+
+See `layouts/ge_layout.h` and the header of `d3d9r/model.c`. Summary:
+
+- GEModel: 0x88 local GETransformation; 0xfc children / 0x13c count; 0x100 polygon array per LOD /
+  0x154 LOD count; 0x104 vertex array per animation frame, 0x134 frame, 0x138 next frame, 0x130 blend;
+  0x108 materials / 0x144 count; 0x128 scale (multiplied down the hierarchy, fed to
+  IsPerspectiveModelVisible); 0x12c opacity.
+- GEMaterial: 0x18 rgb; 0x24 GETexture* per screen; 0x2c / 0x30 first polygon / polygon count per LOD;
+  0x34 / 0x38 first vertex / vertex count (same range in every frame); 0x44 opacity.
+- Draw(GEModel*) = TSCriticalSection + Set3DMode + DrawModelHierarchy. DrawSky = Draw(GEModel*).
+- Only the root model picks a LOD: f = min(1, 800 / viewport width * GetPixelSize(...) / lod_scale),
+  lod = min(round((1 - f) * nlod), nlod - 1). Children always use LOD 0.
+- Material: diffuse = (rgb, model opacity * material opacity), ambient = (rgb, 1). Standard vertices are
+  expanded to D3DVERTEX_STD_COLOR with white colour.
+- Observed in a Prehistoric skirmish: every node passed the engine's visibility test, no node had
+  children, nothing used LOD > 0, ~21% of draws blended two frames, ~2.2 DrawSky calls per frame.

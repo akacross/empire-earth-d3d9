@@ -187,7 +187,7 @@ static inline GEScreenRecord *rec(Ras *r, unsigned long id)
 static inline DevState *dst(Ras *r, unsigned long id) { return &r->st[id < MAX_SCREENS ? id : 0]; }
 
 /* per-frame timing probes (main.c): logged once a second when frames are slow */
-enum { P_UPLOAD, P_CPUBLIT, P_GPUBLIT, P_LOCKBACK, P_DCBACK, P_TEXT, P_PRESENT, P_FILL, P_NCAT };
+enum { P_UPLOAD, P_CPUBLIT, P_GPUBLIT, P_LOCKBACK, P_DCBACK, P_TEXT, P_PRESENT, P_FILL, P_MODEL, P_NCAT };
 LONGLONG prof_now(void);
 void prof_add(int cat, LONGLONG t0, uint32_t amount);
 void prof_frame(void);
@@ -197,6 +197,9 @@ void d7_rs(DevState *s, DWORD state, DWORD value);
 void d7_tss(DevState *s, DWORD stage, DWORD type, DWORD value);
 void d7_reset_cache(DevState *s);
 void d7_apply_colorkey(DevState *s, int tex_has_ck);
+
+/* ras.c: load the camera view and projection (DX7Rasterizer::Set3DMode) */
+void ras_set3d(Ras *r, unsigned long id);
 
 /* stand-in COM objects (com.c) */
 extern void *dd7_vtbl[], *dds7_vtbl[], *d3d7_vtbl[];
@@ -259,6 +262,13 @@ typedef struct EngineFns {
     unsigned char (TC *Plane_IsBelow)(const void *plane, const void *pt);
     void  (TC *Xform_ApplyPt)(const void *self, const void *src, void *dst);
     unsigned long (TC *Mesh_VisibleRows)(const void *mesh);
+    /* models (model.c) */
+    void  (TC *Ras_IsPerspModelVisible)(void *self, void *model, float scale, void *vp, void *xf,
+                                        unsigned char *visible, unsigned char *clip);
+    void  (TC *Ras_IsOrthoModelVisible)(void *self, void *model, void *vp, void *xf,
+                                        unsigned char *visible, unsigned char *clip);
+    float (TC *Ras_GetPixelSize)(void *self, void *model, void *vp, void *xf, float scale, unsigned char ortho);
+    ge_vector *Ras_sTransformStack;  /* vector<{GETransformation *, float scale}> (8-byte entries) */
 } EngineFns;
 extern EngineFns E;
 

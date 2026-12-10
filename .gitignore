@@ -1,3 +1,5 @@
 re-work/gh/proj/
 re-work/*.png
 *.log
+re-work/shots/
+__pycache__/

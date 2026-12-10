@@ -37,15 +37,6 @@ _def_ras_18:
     xorl %eax, %eax
     ret $12
 
-.globl _def_ras_19
-_def_ras_19:
-    pushl %ecx
-    pushl $19
-    call _d9_unimpl
-    addl $8, %esp
-    xorl %eax, %eax
-    ret $16
-
 .globl _def_ras_22
 _def_ras_22:
     pushl %ecx
@@ -63,15 +54,6 @@ _def_ras_23:
     addl $8, %esp
     xorl %eax, %eax
     ret $24
-
-.globl _def_ras_24
-_def_ras_24:
-    pushl %ecx
-    pushl $24
-    call _d9_unimpl
-    addl $8, %esp
-    xorl %eax, %eax
-    ret $16
 
 .globl _def_ras_25
 _def_ras_25:
@@ -108,15 +90,6 @@ _def_ras_46:
     addl $8, %esp
     xorl %eax, %eax
     ret $4
-
-.globl _def_ras_75
-_def_ras_75:
-    pushl %ecx
-    pushl $75
-    call _d9_unimpl
-    addl $8, %esp
-    xorl %eax, %eax
-    ret $16
 
 .globl _def_mov_0
 _def_mov_0:

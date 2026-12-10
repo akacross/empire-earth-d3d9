@@ -150,6 +150,60 @@ typedef struct GEWindow {
 } GEWindow;
 GE_ASSERT_SIZE(GEWindow, 0x1c);
 
+
+/* ---------------------------------------------------------------- GEModel / GEMaterial
+ * Only the fields DX7Rasterizer::DrawModelHierarchy (0x1000432e) and its vertex copiers read.
+ * The engine owns and fills these; a renderer only reads them. */
+typedef struct GEModel GEModel;
+typedef struct GEMaterial {
+    uint8_t   _00[0x18];
+    ge_rgb    color;              /* 0x18 diffuse = ambient colour */
+    void    **textures;           /* 0x24 GETexture*, indexed by screen id */
+    uint8_t   _28[4];
+    uint32_t *lod_first_poly;     /* 0x2c per LOD: first polygon in that LOD's polygon array */
+    uint32_t *lod_poly_count;     /* 0x30 per LOD: polygon count (0 = nothing to draw) */
+    uint32_t  first_vertex;       /* 0x34 in every animation frame's vertex array */
+    uint32_t  vertex_count;       /* 0x38 */
+    uint8_t   _3c[8];
+    float     opacity;            /* 0x44 */
+} GEMaterial;
+GE_ASSERT_OFS(GEMaterial, textures, 0x24);
+GE_ASSERT_OFS(GEMaterial, lod_first_poly, 0x2c);
+GE_ASSERT_OFS(GEMaterial, vertex_count, 0x38);
+GE_ASSERT_OFS(GEMaterial, opacity, 0x44);
+
+struct GEModel {
+    uint8_t   _00[0x88];
+    float     local_xform[16];    /* 0x88 GETransformation; a child's world = parent world * local */
+    uint8_t   _c8[0x34];
+    GEModel **children;           /* 0xfc */
+    void    **lod_polys;          /* 0x100 GEPolygonArray*, per LOD (0 = most detailed) */
+    void    **frames;             /* 0x104 GEVertexArray*, per animation frame (all the same type) */
+    GEMaterial **materials;       /* 0x108 */
+    uint8_t   _10c[0x1c];
+    float     scale;              /* 0x128 multiplied down the hierarchy; given to the visibility test */
+    float     opacity;            /* 0x12c */
+    float     frame_blend;        /* 0x130 0 = frame only, else lerp(frame, next_frame, blend) */
+    uint32_t  frame;              /* 0x134 */
+    uint32_t  next_frame;         /* 0x138 */
+    uint32_t  child_count;        /* 0x13c */
+    uint8_t   _140[4];
+    uint32_t  material_count;     /* 0x144 */
+    uint8_t   _148[0xc];
+    uint32_t  lod_count;          /* 0x154 */
+};
+GE_ASSERT_OFS(GEModel, local_xform, 0x88);
+GE_ASSERT_OFS(GEModel, children, 0xfc);
+GE_ASSERT_OFS(GEModel, materials, 0x108);
+GE_ASSERT_OFS(GEModel, scale, 0x128);
+GE_ASSERT_OFS(GEModel, child_count, 0x13c);
+GE_ASSERT_OFS(GEModel, material_count, 0x144);
+GE_ASSERT_OFS(GEModel, lod_count, 0x154);
+
+/* GERasterizer::sTransformStack entry (DX7 pushes one per hierarchy level) */
+typedef struct { const float *xform; float scale; } GETransformStackEntry;
+GE_ASSERT_SIZE(GETransformStackEntry, 8);
+
 /* ---------------------------------------------------------------- DX7 renderer sizes
  * For reference only: a replacement is free to choose its own sizes past the base, because
  * the engine never reads past the base parts (it only calls through the vtables). */
