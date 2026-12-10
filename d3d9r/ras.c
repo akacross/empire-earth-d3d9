@@ -55,6 +55,7 @@ static void set3d(Ras *r, unsigned long id)
     s->mode2d = 0; s->mode3d = 1;
 }
 void ras_set3d(Ras *r, unsigned long id) { set3d(r, id); }
+void ras_set2d(Ras *r, unsigned long id) { set2d(r, id); }
 
 /* ---------------------------------------------------------------- rasterizer setup */
 long TC SLOT(ras, 70)(void *self)                         /* ActivateRasterizer */

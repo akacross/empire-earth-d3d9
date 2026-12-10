@@ -152,7 +152,7 @@ typedef struct D7ScreenState {
     struct Screen *screen;       /* 0x20 */
     void *vb; uint32_t vbpos;    /* 0x24 */
     uint8_t _2c[0x40];
-    uint8_t mode2d, mode3d, zwrite, _6f;   /* 0x6c */
+    uint8_t mode2d, mode3d, zwrite, _6f;   /* 0x6c; DX7 Set3DMode skips while +0x6c && !+0x6d */
     uint8_t _70[4];
 } D7ScreenState;
 _Static_assert(sizeof(D7ScreenState) == 0x74 && __builtin_offsetof(D7ScreenState, device) == 0x1c, "DX7 per-screen state");
@@ -200,6 +200,9 @@ void d7_apply_colorkey(DevState *s, int tex_has_ck);
 
 /* ras.c: load the camera view and projection (DX7Rasterizer::Set3DMode) */
 void ras_set3d(Ras *r, unsigned long id);
+void ras_set2d(Ras *r, unsigned long id);
+/* terrain.c: identity world, y/z-swap view, projection 0x1b0 (alt) or 0x1f0 */
+void terrain_xforms(DevState *s, GEScreenRecord *rc, int alt_proj);
 
 /* stand-in COM objects (com.c) */
 extern void *dd7_vtbl[], *dds7_vtbl[], *d3d7_vtbl[];

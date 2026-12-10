@@ -301,6 +301,56 @@ long TC SLOT(ras, 80)(void *self, void *vp, uint8_t *list, unsigned long id)
     return FAILED(hr) ? GE_FAIL : GE_OK;
 }
 
+/* the transform set every terrain-space draw loads: identity world, y/z swap as the view (vertices
+ * are already in camera space), and one of the two projections */
+void terrain_xforms(DevState *s, GEScreenRecord *rc, int alt_proj)
+{
+    static const D3DMATRIX SWAPYZ = {{{1, 0, 0, 0, 0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 1}}};
+    D3DMATRIX p;
+    xpose(&p, (const float *)(rc->viewport + (alt_proj ? 0x1b0 : 0x1f0)));
+    IDirect3DDevice9_SetTransform(s->dev, D3DTS_WORLD, &IDENT);
+    IDirect3DDevice9_SetTransform(s->dev, D3DTS_VIEW, &SWAPYZ);
+    IDirect3DDevice9_SetTransform(s->dev, D3DTS_PROJECTION, &p);
+    s->mode2d = 0; s->mode3d = 0;                  /* whoever draws next sets its own transforms */
+}
+
+/* DrawWater(mesh, id, alt_proj) (0x10006fcc): the water materials (mesh +0x50, 0x34 each, texture in
+ * the first field) through DrawTerrainMaterial, unclipped list then clipped list, on the water
+ * vertices TransformToCamera and Light already filled. Blending is whatever the engine set. */
+static int g_water_logged;
+long TC SLOT(ras, 27)(void *self, uint8_t *m, unsigned long id, unsigned char alt_proj)
+{
+    DevState *s = dst(R, id);
+    GEScreenRecord *rc = rec(R, id);
+    if (!s->dev) return GE_LOST;
+    if (!E.Mesh_VisibleRows(m)) return GE_OK;
+    if (!s->in_scene && SUCCEEDED(IDirect3DDevice9_BeginScene(s->dev))) s->in_scene = 1;
+    terrain_xforms(s, rc, alt_proj);
+    IDirect3DDevice9_SetFVF(s->dev, VTX_FVF);
+    uint8_t *mats = P(m, 0x50);
+    uint32_t n = mats ? (uint32_t)(P(m, 0x54) - mats) / 0x34 : 0;
+    long rv = GE_OK;
+    uint32_t polys = 0;
+    for (uint32_t i = 0; i < n; i++) {
+        uint8_t *e = mats + i * 0x34;
+        uint32_t np = ((uint32_t *)P(e, 0x1c))[-1] + ((uint32_t *)P(e, 0x2c))[-1];
+        rc->scene_polys += np; polys += np;
+        ((void (TC *)(void *, void *, unsigned long))VT(self)[61])(self, *(void **)e, id);
+        IDirect3DDevice9_SetFVF(s->dev, VTX_FVF);
+        d7_rs(s, 136, FALSE);
+        ((long (TC *)(void *, void *, void *, unsigned long))VT(self)[80])(self, rc, e + 0x14, id);
+        d7_rs(s, 136, TRUE);
+        rv = ((long (TC *)(void *, void *, void *, unsigned long))VT(self)[80])(self, rc, e + 0x24, id);
+    }
+    R->d7[id < MAX_SCREENS ? id : 0].mode3d = 1;   /* DX7 sets +0x6d: camera transforms need reloading */
+    if (g_water_logged < 3) {
+        g_water_logged++;
+        d9log("water: %u materials, %u polygons, ripple %.3f/%.3f/%.3f, present %.0f", n, polys,
+              R->base.water_ripple[0], R->base.water_ripple[1], R->base.water_ripple[2], F(m, 0x18f48c));
+    }
+    return rv;
+}
+
 static int g_terrain_logged;
 long TC SLOT(ras, 14)(void *self, uint8_t *m, unsigned long id, unsigned char alt_proj)   /* Draw(GETerrainMesh&) */
 {
@@ -310,14 +360,8 @@ long TC SLOT(ras, 14)(void *self, uint8_t *m, unsigned long id, unsigned char al
     if (!E.Mesh_VisibleRows(m)) return GE_OK;    /* DX7 then draws a flat fallback plane; not needed yet */
     if (!s->in_scene && SUCCEEDED(IDirect3DDevice9_BeginScene(s->dev))) s->in_scene = 1;
 
-    static const D3DMATRIX SWAPYZ = {{{1, 0, 0, 0, 0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 1}}};
-    D3DMATRIX p;
-    xpose(&p, (const float *)(rc->viewport + (alt_proj ? 0x1b0 : 0x1f0)));
-    IDirect3DDevice9_SetTransform(s->dev, D3DTS_WORLD, &IDENT);
-    IDirect3DDevice9_SetTransform(s->dev, D3DTS_VIEW, &SWAPYZ);
-    IDirect3DDevice9_SetTransform(s->dev, D3DTS_PROJECTION, &p);
+    terrain_xforms(s, rc, alt_proj);
     IDirect3DDevice9_SetFVF(s->dev, VTX_FVF);
-    s->mode2d = 0; s->mode3d = 0;                  /* whoever draws next sets its own transforms */
 
     uint8_t *mats = P(m, 0x14);
     uint32_t nmats = mats ? (uint32_t)(P(m, 0x18) - mats) / 0x34 : 0;
