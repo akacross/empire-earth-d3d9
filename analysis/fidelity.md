@@ -1,0 +1,70 @@
+# D3D9 renderer vs. DX7HRTnLDisplay.dll: fidelity audit
+
+The decompiles used are in re-work/gh/out/0x<VA>.c (Ghidra, DX7HRTnLDisplay.dll image base 0x10000000).
+The audit read every implemented ras slot that sets device state against its DX7 code.
+
+## Discrepancies found and fixed (commit 5dd75a2)
+| Area | DX7 | Before | Now |
+|---|---|---|---|
+| Alpha reference (SetAlphaTestingReferenceValue) | `__ftol(v*255)` (truncates) | rounded | truncated |
+| Fog colour | components `__ftol(c*255)` | rounded | truncated |
+| SetAlphaTestingCompareState | returns early when v == cached rec+0x2e8 (so the activation call leaves ALPHAFUNC at ALWAYS, not NEVER) | always applied | DX7 early-out kept, bug included |
+| SetColorKeying | enabled only when v == 1 | v != 0 | v == 1 |
+| CLIPPING | ActivateTheScreen sets CLIPPING 0 and EXTENTS 0; slot 13 turns CLIPPING on for its own draw | D3D9 default (TRUE) | FALSE at device init |
+| ShowScene statistics | every 12 frames: per-frame = sum/12, per-second = sum*1000/ms (0 if ms<=0), fps = 12000/ms, then every counter including frames is reset | running totals | as DX7 (our own `total` counter is used only for logging) |
+| SetRenderTarget | acts only when the target changes | SetViewport every frame | only on change; the d7 width/height are updated |
+| CanDoCurrentState | SetTexture(vt[61]) then ValidateDevice | ValidateDevice only | as DX7 |
+| Text shadow (slots 15/16) | white shadow when r+g+b <= 0.1, black otherwise; the DC bk mode is restored | black when r+g+b > 1.5 | as DX7 |
+
+## Checked and matching
+- Slot 13 Draw(polys): world matrix set to identity, CLIPPING TRUE, vertex conversion, scene_polys += n.
+- Slots 17, 20 (the first vertex's UV is rescaled) and 21 (the UV rescale is written back, GE_NOTEX).
+- Slot 43 blend factors, 45 cull, 49, 50, 51–56, 58, 60, 64, 65.
+- Slot 61 SetTexture: TOP_MAP, address modes and filters.
+- Set2DMode/Set3DMode (0x1000af11/0x1000b0df) use the per-screen flags +0x6c (3D loaded) and +0x6d (dirty). SetViewport sets the dirty flag.
+- Text slots 15/16, including the font+0x24 path.
+- Values the engine actually passes, from the logs:
+  - alpha ref 0, 0.9, 0.5 and 0.03;
+  - alpha test 1 with compare 6 (SetAlphaTestingCompareState is only ever called with 6);
+  - viewport z range always 0..1.
+
+## Intentional deviations
+- Anisotropic min filter: MAXANISOTROPY is set to 8; DX7 left it at 1.
+- Render state 2 (antialiasing) is not mapped, because D3D9 has no equivalent.
+- BeginScene clears the back buffer every frame. This was kept from the 2D build as a safety measure.
+- Clear with an empty rect clears the whole target.
+- ZENABLE is only set when a z-buffer exists.
+- Apart from the two DX7 early-outs above, the setters always mirror state to the device, with no cache early-outs.
+- The text path unlocks TextLock only when it locked it itself.
+- The D3D9 back buffer is always X8R8G8B8.
+- Slot 1 ActivateRenderingSurface (0x100098e3) is ported faithfully: a windowed device, back buffer w×h, no z-buffer, one surface used as both front and back.
+
+## COM reachability
+- The EXE reaches DirectDraw through only one call: FlipToGDISurface, on the app-deactivate path at EXE 0x697682. In fullscreen it flips to GDI, otherwise it calls ShowWindow, then ShowCursor. It is implemented and returns DD_OK.
+- dreXmod imports only GetActiveRasterizer, GetScreen and GetSecondarySurface from the engine. It reaches COM through these, all of which are implemented:
+  - d3d7: EnumTextureFormats, SetTexture, and DrawPrimitive (triangle strip, FVF 0x1c4);
+  - dd7: GetDisplayMode, CreateSurface;
+  - dds7: GetSurfaceDesc, GetDC/ReleaseDC, BltFast.
+- Implemented in 447d4e0 because they are cheap or plausible: the dd7, dds7 and d3d7 methods listed in that commit.
+- Still logged defaults, with no caller seen:
+  - dd7: CreateClipper, CreatePalette, DuplicateSurface, EnumSurfaces, SetDisplayMode, StartModeTest, EvaluateMode.
+  - dds7: AddAttachedSurface, AddOverlayDirtyRect, BltBatch, DeleteAttachedSurface, EnumOverlayZOrders, Flip, GetOverlayPosition, SetClipper, SetOverlayPosition, SetPalette, UpdateOverlay, UpdateOverlayDisplay, UpdateOverlayZOrder, SetSurfaceDesc, Set/Get/FreePrivateData.
+  - d3d7: GetDirect3D, SetRenderTarget, Begin/EndStateBlock, DrawPrimitiveStrided, DrawIndexedPrimitiveStrided, DrawPrimitiveVB, DrawIndexedPrimitiveVB, ComputeSphereVisibility, Apply/Capture/Delete/CreateStateBlock, Load.
+
+## Perf notes
+These are figures from log.txt "perf:" lines at 144 Hz vsync.
+
+**Main menu**
+- 7.0 ms/frame, of which 1.5–1.6 ms is spent outside Present.
+- 3 vertex arrays and 568 accessor calls per frame.
+- Text 0.34 ms.
+
+**In match** (user-driven session, before the extra counters were added)
+- 7.0 ms/frame; Present waited about 4 ms.
+- Models 0.2–0.5 ms for 150–300 models.
+- Text 0.3 ms.
+- A 64×64 GPU read-back (cpublit) about once per frame, 0.12 ms, with occasional spikes of 2.4–2.9 ms.
+
+**Read-backs:** the log now reports which surface.c line pulls a GPU copy back to the CPU ("read-back of GPU copy"). On the main menu this is a single 32×32 read-back (view_of) for the whole run. In a match the log will show which path causes the per-frame 64×64 read-back.
+
+**Vertex arrays:** the accessors are trivial inline functions, and va_new costs two callocs. At about 59 arrays per frame this is microseconds, so it was left alone.
