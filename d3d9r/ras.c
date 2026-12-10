@@ -430,6 +430,25 @@ static int try_reset(Ras *r, unsigned long id)
 void movie_test_hook(unsigned long id);
 /* test hook: D9R_SHOTDIR=<windows dir> writes the back buffer as shotNNN.bmp every D9R_SHOTEVERY
  * seconds (default 10), so a run can be checked when the desktop can't be captured */
+static void write_shot(DevState *s, const char *path)
+{
+    D3DLOCKED_RECT lr;
+    if (FAILED(IDirect3DSurface9_LockRect(s->back->d3dsurf, &lr, NULL, D3DLOCK_READONLY))) return;
+    HANDLE f = CreateFileA(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
+    if (f != INVALID_HANDLE_VALUE) {
+        DWORD w = s->bbw, h = s->bbh, row = w * 4, wr;
+        BITMAPFILEHEADER fh = {0x4d42, (DWORD)(sizeof(BITMAPFILEHEADER) + sizeof(BITMAPINFOHEADER) + row * h), 0, 0,
+                               sizeof(BITMAPFILEHEADER) + sizeof(BITMAPINFOHEADER)};
+        BITMAPINFOHEADER ih = {sizeof ih, (LONG)w, -(LONG)h, 1, 32, BI_RGB, row * h, 0, 0, 0, 0};
+        WriteFile(f, &fh, sizeof fh, &wr, NULL);
+        WriteFile(f, &ih, sizeof ih, &wr, NULL);
+        for (DWORD y = 0; y < h; y++) WriteFile(f, (uint8_t *)lr.pBits + y * lr.Pitch, row, &wr, NULL);
+        CloseHandle(f);
+        d9log("shot %s", path);
+    }
+    IDirect3DSurface9_UnlockRect(s->back->d3dsurf);
+}
+
 static void shot_hook(DevState *s)
 {
     static int state; static char dir[MAX_PATH]; static DWORD every, t0, next;
@@ -446,23 +465,110 @@ static void shot_hook(DevState *s)
     if (now - t0 < next) return;
     unsigned sec = (now - t0) / 1000;
     next += every;
-    D3DLOCKED_RECT lr;
-    if (FAILED(IDirect3DSurface9_LockRect(s->back->d3dsurf, &lr, NULL, D3DLOCK_READONLY))) return;
     char path[MAX_PATH + 32];
     snprintf(path, sizeof path, "%s\\shot%03u.bmp", dir, sec);
-    HANDLE f = CreateFileA(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
-    if (f != INVALID_HANDLE_VALUE) {
-        DWORD w = s->bbw, h = s->bbh, row = w * 4, wr;
-        BITMAPFILEHEADER fh = {0x4d42, (DWORD)(sizeof(BITMAPFILEHEADER) + sizeof(BITMAPINFOHEADER) + row * h), 0, 0,
-                               sizeof(BITMAPFILEHEADER) + sizeof(BITMAPINFOHEADER)};
-        BITMAPINFOHEADER ih = {sizeof ih, (LONG)w, -(LONG)h, 1, 32, BI_RGB, row * h, 0, 0, 0, 0};
-        WriteFile(f, &fh, sizeof fh, &wr, NULL);
-        WriteFile(f, &ih, sizeof ih, &wr, NULL);
-        for (DWORD y = 0; y < h; y++) WriteFile(f, (uint8_t *)lr.pBits + y * lr.Pitch, row, &wr, NULL);
-        CloseHandle(f);
-        d9log("shot %s", path);
+    write_shot(s, path);
+}
+
+/* test hook: D9R_CTL=<windows path of a command file>. The file is read and deleted every 100 ms; each line is
+ *   move X Y | rel DX DY | click X Y | rclick X Y | drag X0 Y0 X1 Y1 | key DIK | wait MS | probe | shot PATH(.bmp)
+ * (probe logs every copy and blit of the next frame)
+ * Input goes in through the DirectInput hook in input.c. The game draws its own cursor from mouse deltas and
+ * keeps only part of them, so "move" steers by where the cursor's save-under is taken (its top-left corner). */
+int input_hook_install(void);
+void input_move(LONG dx, LONG dy);
+void input_button(int i, int down);
+void input_key(int dik, int down);
+void input_set_pos(LONG x, LONG y);
+int input_busy(void);
+extern volatile LONG g_cursor_x, g_cursor_y;
+extern volatile DWORD g_cursor_frame;
+static void ctl_hook(DevState *s)
+{
+    static int state; static char path[MAX_PATH]; static char q[8192]; static size_t qlen, qpos;
+    static DWORD resume, last_poll;
+    if (state == 2) return;
+    if (state == 0) {
+        DWORD n = GetEnvironmentVariableA("D9R_CTL", path, sizeof path);
+        if (!n || n >= sizeof path) { state = 2; return; }
+        state = 1;
+        input_hook_install();
     }
-    IDirect3DSurface9_UnlockRect(s->back->d3dsurf);
+    DWORD now = GetTickCount();
+    if ((LONG)(now - resume) < 0 || input_busy()) return;
+    if (qpos >= qlen) {                                   /* queue empty: look for a new command file */
+        if (now - last_poll < 100) return;
+        last_poll = now;
+        HANDLE f = CreateFileA(path, GENERIC_READ, 0, NULL, OPEN_EXISTING, 0, NULL);
+        if (f == INVALID_HANDLE_VALUE) return;
+        DWORD rd = 0;
+        ReadFile(f, q + 1024, sizeof q - 1025, &rd, NULL);   /* headroom in front for follow-up commands */
+        CloseHandle(f);
+        DeleteFileA(path);
+        qpos = 1024; qlen = qpos + rd; q[qlen] = 0;
+        d9log("ctl: %lu bytes of commands", rd);
+    }
+    while (qpos < qlen) {
+        char line[512]; size_t i = 0;
+        while (qpos < qlen && q[qpos] != '\n' && i < sizeof line - 1) line[i++] = q[qpos++];
+        while (qpos < qlen && q[qpos] != '\n') qpos++;
+        if (qpos < qlen) qpos++;
+        while (i && (line[i - 1] == '\r' || line[i - 1] == ' ')) i--;
+        line[i] = 0;
+        if (!line[0] || line[0] == '#') continue;
+        char cmd[16] = "", arg[MAX_PATH] = ""; int a = 0, b = 0;
+        sscanf(line, "%15s %i %i", cmd, &a, &b);
+        if (cmd[0] != '_') d9log("ctl: %s", line);
+        char follow[64] = "";                     /* commands to run next, on later frames */
+        if (!strcmp(cmd, "move") || !strcmp(cmd, "__goto")) {
+            /* steer by where the cursor is drawn (its save-under), until within 2 px or 4 s */
+            static DWORD t_start, last_frame;
+            if (cmd[0] == 'm') { t_start = now; last_frame = g_cursor_frame; snprintf(follow, sizeof follow, "__goto %d %d\n", a, b); }
+            else if (g_cursor_x >= 0 && g_cursor_frame != last_frame) {
+                last_frame = g_cursor_frame;
+                LONG ex = a - g_cursor_x, ey = b - g_cursor_y;
+                if ((ex > 2 || ex < -2 || ey > 2 || ey < -2) && now - t_start < 4000) {
+                    input_move(ex, ey);
+                    snprintf(follow, sizeof follow, "__goto %d %d\n", a, b);
+                } else d9log("ctl: cursor at %ld,%ld (wanted %d,%d)", g_cursor_x, g_cursor_y, a, b);
+            } else if (now - t_start < 4000) snprintf(follow, sizeof follow, "__goto %d %d\n", a, b);
+            else d9log("ctl: no cursor position seen");
+            resume = now + 30;
+        }
+        else if (!strcmp(cmd, "rel")) { input_move(a, b); resume = now + 80; }
+        else if (!strcmp(cmd, "click") || !strcmp(cmd, "rclick")) {
+            snprintf(follow, sizeof follow, "move %d %d\n__down %d\n__up %d\n", a, b, cmd[0] == 'r', cmd[0] == 'r');
+        }
+        else if (!strcmp(cmd, "__down") || !strcmp(cmd, "__up")) {
+            /* DirectInput for the menus, window messages as well (at the cursor's save-under corner) */
+            int down = cmd[2] == 'd';
+            input_button(a, down);
+            LPARAM lp = MAKELPARAM(g_cursor_x < 0 ? 0 : g_cursor_x, g_cursor_y < 0 ? 0 : g_cursor_y);
+            WPARAM wp = down ? (a ? MK_RBUTTON : MK_LBUTTON) : 0;
+            PostMessageA(s->hwnd, WM_MOUSEMOVE, wp, lp);
+            PostMessageA(s->hwnd, a ? (down ? WM_RBUTTONDOWN : WM_RBUTTONUP) : (down ? WM_LBUTTONDOWN : WM_LBUTTONUP), wp, lp);
+            resume = now + 150;
+        }
+        else if (!strcmp(cmd, "key")) { input_key(a, 1); snprintf(follow, sizeof follow, "__kup %d\n", a); resume = now + 150; }
+        else if (!strcmp(cmd, "__kup")) { input_key(a, 0); resume = now + 150; }
+        else if (!strcmp(cmd, "wait")) resume = now + (DWORD)a;
+        else if (!strcmp(cmd, "probe")) { extern int g_probe; g_probe = 1; snprintf(follow, sizeof follow, "__probe_off\n"); resume = now + 1; }
+        else if (!strcmp(cmd, "__probe_off")) { extern int g_probe; g_probe = 0; continue; }
+        else if (!strcmp(cmd, "drag")) {             /* drag X0 Y0 X1 Y1: box select */
+            int c = 0, d = 0;
+            sscanf(line, "%15s %i %i %i %i", cmd, &a, &b, &c, &d);
+            snprintf(follow, sizeof follow, "move %d %d\n__down 0\nmove %d %d\n__up 0\n", a, b, c, d);
+        }
+        else if (!strcmp(cmd, "shot") && sscanf(line, "%15s %259[^\n]", cmd, arg) == 2) {
+            if (s->dev && s->back && s->back->d3dsurf) write_shot(s, arg);
+            continue;
+        }
+        else { d9log("ctl: unknown command"); continue; }
+        size_t fl = strlen(follow);
+        if (fl && qpos >= fl) { qpos -= fl; memcpy(q + qpos, follow, fl); }
+        return;
+
+    }
 }
 
 long TC SLOT(ras, 66)(void *self, unsigned long id)                      /* ShowScene */
@@ -503,6 +609,7 @@ long TC SLOT(ras, 66)(void *self, unsigned long id)                      /* Show
     if (!s->dev) return GE_LOST;
     if (s->in_scene) { IDirect3DDevice9_EndScene(s->dev); s->in_scene = 0; }
     shot_hook(s);
+    ctl_hook(s);
     s->frame_cleared = 0;
     LONGLONG t0 = prof_now();
     HRESULT hr = IDirect3DDevice9_Present(s->dev, NULL, NULL, NULL, NULL);
@@ -1148,6 +1255,9 @@ long ras_blit_to_back(Surf *src, const RECT *sr, Surf *dstsurf, const RECT *dr, 
     }
     EnterCriticalSection(&r->cs);
     LONGLONG t0 = prof_now();
+    extern int g_probe;
+    if (g_probe) d9log("probe: blit to back %p %ux%u %ld,%ld-%ld,%ld -> %ld,%ld-%ld,%ld ck %d", (void *)src, src->desc.width,
+                       src->desc.height, sr->left, sr->top, sr->right, sr->bottom, dr->left, dr->top, dr->right, dr->bottom, use_ck);
     IDirect3DTexture9 *t = surf_texture(src, s->dev);
     if (!t) { LeaveCriticalSection(&r->cs); return GE_FAIL; }
     unsigned long id = (unsigned long)(s - r->st);

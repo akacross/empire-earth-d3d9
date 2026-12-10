@@ -63,8 +63,16 @@ These are figures from log.txt "perf:" lines at 144 Hz vsync.
 - 7.0 ms/frame; Present waited about 4 ms.
 - Models 0.2–0.5 ms for 150–300 models.
 - Text 0.3 ms.
-- A 64×64 GPU read-back (cpublit) about once per frame, 0.12 ms, with occasional spikes of 2.4–2.9 ms.
+- A 64×64 "cpublit" about once per frame, 0.12 ms, with occasional spikes of 2.4–2.9 ms. (The cpublit counter covers both CPU copies and read-backs; see below.)
 
-**Read-backs:** the log now reports which surface.c line pulls a GPU copy back to the CPU ("read-back of GPU copy"). On the main menu this is a single 32×32 read-back (view_of) for the whole run. In a match the log will show which path causes the per-frame 64×64 read-back.
+**In match, 2026-12-10** (autosave 03h.18m.35s, driven by tools/load-save.sh; probe of one frame)
+- 17.0 ms/frame with vsync, 2.4–2.6 ms outside Present.
+- The per-frame 64×64 is not a read-back. It is a plain `Copy` (srf slot 4, surface.c cpu_blit) between two 64×64 memory surfaces, followed by that surface's upload (4096 px). Both average 0.00 ms; no spikes in a 5-minute match. Nothing to fix.
+- The rest of a frame's 2D copies is the cursor: restore (32×32 blit to back), save-under (32×32 back→memory on the GPU), keyed draw.
+- No GPU read-backs during the match. About 100 32×32 read-backs (surface.c view_of via Copy) happen on menus and loading screens: the menu cursor's save-under copied memory→memory.
+- At the screen edge the game copies cursor patches to and from the *front* surface (kind 0); cpu_blit has no view of it and returns GE_FAIL. Harmless so far, but it is a deviation.
+- Checked by screenshot: selection ring and health bar, buildings with child parts, water, minimap camera box following the camera. Area-effect rings and building placement were not reached (no citizens on screen in this save).
+
+**Read-backs:** the log reports which surface.c line pulls a GPU copy back to the CPU ("read-back of GPU copy ... via N"), and plain CPU copies per call site and source size ("cpu_blit (surface.c:N ...)").
 
 **Vertex arrays:** the accessors are trivial inline functions, and va_new costs two callocs. At about 59 arrays per frame this is microseconds, so it was left alone.

@@ -282,9 +282,11 @@ static DevState *dev_of_back(Surf *back)
     return NULL;
 }
 
+extern int g_probe;
 static void sync_cpu_(Surf *s, int line)
 {
     if (!s->gpu_valid) return;
+    if (g_probe) d9log("probe: read-back surface.c:%d via %d %p %ux%u", line, g_via_line, (void *)s, s->desc.width, s->desc.height);
     s->gpu_valid = 0;
     {   /* which path pulls GPU copies back (a read-back each time): logged for the perf notes */
         static int lines[8]; static unsigned counts[8];
@@ -325,8 +327,21 @@ static void sync_cpu_(Surf *s, int line)
     prof_add(P_CPUBLIT, t0, w * h);
 }
 
+/* where the game last saved a 32x32 patch of the back buffer: the area under its cursor (for the D9R_CTL hook) */
+volatile LONG g_cursor_x = -1, g_cursor_y = -1;
+volatile DWORD g_cursor_frame;
+int g_probe;                                        /* log every copy for one frame (ctl "probe") */
+
 static long gpu_save(Surf *back, const RECT *sr, Surf *dst, const RECT *dr)
 {
+    if (g_probe) d9log("probe: gpu_save %ld,%ld-%ld,%ld -> %p %ux%u", sr->left, sr->top, sr->right, sr->bottom, (void *)dst,
+                       dst->desc.width, dst->desc.height);
+    {   /* the cursor's save-under: 32x32, less where clipped by the screen edge */
+        LONG w = sr->right - sr->left, h = sr->bottom - sr->top;
+        if (w > 0 && h > 0 && w <= 32 && h <= 32 && (w == 32 || h == 32) && dst->desc.width == 32 && dst->desc.height == 32) {
+            g_cursor_x = sr->left - dr->left; g_cursor_y = sr->top - dr->top; g_cursor_frame++;
+        }
+    }
     DevState *ds = dev_of_back(back);
     if (!ds || !back->d3dsurf || dst->parent || dst->attached || dst->desc.fmt >= 8) return GE_FAIL;
     LONG w = dr->right - dr->left, h = dr->bottom - dr->top;
@@ -419,12 +434,17 @@ static long (cpu_blit)(Surf *src, const RECT *sr, Surf *dst, const RECT *dr, int
 {
     LONGLONG t0 = prof_now();
     long rv = cpu_blit_(src, sr, dst, dr, use_ck);
+    if (g_probe) d9log("probe: cpu_blit (surface.c:%d) %p(kind %d %ux%u) %ld,%ld-%ld,%ld -> %p(kind %d %ux%u) %ld,%ld rv %ld", g_via_line,
+                       (void *)src, src->kind, src->desc.width, src->desc.height, sr->left, sr->top, sr->right, sr->bottom,
+                       (void *)dst, dst->kind, dst->desc.width, dst->desc.height, dr->left, dr->top, rv);
     prof_add(P_CPUBLIT, t0, (uint32_t)((dr->right - dr->left) * (dr->bottom - dr->top)));
     {   /* which call sites and sizes do CPU blits (perf notes) */
-        static int keys[16]; static unsigned counts[16];
-        int k = 0, key = g_via_line * 100000 + (int)(dr->right - dr->left) * 300 + (int)(dr->bottom - dr->top);
-        while (k < 16 && keys[k] && keys[k] != key) k++;
-        if (k < 16) {
+        static long long keys[64]; static unsigned counts[64];
+        int k = 0;
+        long long key = ((long long)g_via_line << 40) | ((long long)src->kind << 36) | ((long long)dst->kind << 32) |
+                        ((long long)src->desc.width << 16) | src->desc.height;
+        while (k < 64 && keys[k] && keys[k] != key) k++;
+        if (k < 64) {
             keys[k] = key;
             unsigned c = ++counts[k];
             if (c <= 1 || c == 100 || c == 1000 || c % 10000 == 0)

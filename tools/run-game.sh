@@ -13,6 +13,9 @@
 #   --no-deploy  don't copy d3d9r/D3D9Renderer.dll into the game folder first
 #   --keep       keep the back-buffer BMPs next to the PNGs
 #
+# The renderer also reads commands from DIR/ctl.txt (D9R_CTL): send them with tools/game-ctl.sh DIR,
+# e.g. to click through the menus into a saved game.
+#
 # Afterwards the folder holds the screenshots (PNG), log.txt from this run, the crash-log entries
 # written during the run, and summary.txt (perf lines, read-backs, unimplemented slots, exceptions).
 set -euo pipefail
@@ -71,6 +74,9 @@ fi
 if [ -n "$movie" ]; then
     case "$movie" in /*) export D9R_TESTMOVIE="Z:${movie//\//\\}" ;; *) export D9R_TESTMOVIE="$movie" ;; esac
 fi
+
+rm -f "$out/ctl.txt"
+export D9R_CTL="Z:${out//\//\\}\\ctl.txt"
 
 crash="$G/rasterizer-stub/crash_log.txt"
 crash_lines=$( [ -f "$crash" ] && wc -l < "$crash" || echo 0 )
