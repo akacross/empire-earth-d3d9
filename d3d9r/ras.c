@@ -54,6 +54,7 @@ static void set3d(Ras *r, unsigned long id)
     IDirect3DDevice9_SetTransform(s->dev, D3DTS_PROJECTION, &p);
     s->mode2d = 0; s->mode3d = 1;
 }
+void ras_set3d(Ras *r, unsigned long id) { set3d(r, id); }
 
 /* ---------------------------------------------------------------- rasterizer setup */
 long TC SLOT(ras, 70)(void *self)                         /* ActivateRasterizer */
@@ -197,6 +198,14 @@ long TC SLOT(ras, 0)(void *self, unsigned long id, void *texmgr, GEWindow *win, 
     /* fixed state D3D7 had by default or that DX7 set at device creation */
     IDirect3DDevice9_SetRenderState(s->dev, D3DRS_LIGHTING, FALSE);
     IDirect3DDevice9_SetFVF(s->dev, VTX_FVF);
+    /* set by DX7 when it creates the device (0x1000a1b9): no specular, normalised normals for
+       scaled model transforms, no local viewer, linear vertex fog, specular/emissive from material */
+    d7_rs(s, 29, FALSE);                          /* SPECULARENABLE */
+    d7_rs(s, 143, TRUE);                          /* NORMALIZENORMALS */
+    d7_rs(s, 142, FALSE);                         /* LOCALVIEWER */
+    d7_rs(s, 140, D3DFOG_LINEAR);                 /* FOGVERTEXMODE */
+    d7_rs(s, 146, D3DMCS_MATERIAL);               /* SPECULARMATERIALSOURCE */
+    d7_rs(s, 148, D3DMCS_MATERIAL);               /* EMISSIVEMATERIALSOURCE */
 
     uint32_t *st = &rc->alpha_testing;
     for (uint32_t *p = st; p <= &rc->zcompare; p++) *p = 0xfffffff0;
@@ -500,15 +509,42 @@ void TC SLOT(ras, 50)(void *self, unsigned long v, unsigned long id)
 { E.Ras_SetDrawStyle(self, v, id); d7_rs(dst(R, id), 8, v == 1 ? 2 : v == 2 ? 1 : 3); }
 void TC SLOT(ras, 51)(void *self, unsigned long v, unsigned long id)
 { E.Ras_SetFog(self, v, id); d7_rs(dst(R, id), 28, v == 1); }
-void TC SLOT(ras, 52)(void *self, const GEColor *c, unsigned long id) { E.Ras_SetFogColor(self, c, id); }
-void TC SLOT(ras, 53)(void *self, float a, float b, unsigned long id) { E.Ras_SetFogRange(self, a, b, id); }
+static DWORD c8f(float f) { long v = lroundf(f * 255.0f); return v < 0 ? 0 : v > 255 ? 255 : (DWORD)v; }
+void TC SLOT(ras, 52)(void *self, const GEColor *c, unsigned long id)   /* SetFogColor: FOGCOLOR */
+{
+    d7_rs(dst(R, id), 34, 0xff000000 | c8f(c->r) << 16 | c8f(c->g) << 8 | c8f(c->b));
+    E.Ras_SetFogColor(self, c, id);
+}
+void TC SLOT(ras, 53)(void *self, float a, float b, unsigned long id)   /* SetFogRange: FOGSTART/FOGEND */
+{
+    DevState *s = dst(R, id);
+    d7_rs(s, 36, *(DWORD *)&a);
+    d7_rs(s, 37, *(DWORD *)&b);
+    E.Ras_SetFogRange(self, a, b, id);
+}
 void TC SLOT(ras, 54)(void *self, unsigned long v, unsigned long id) { E.Ras_SetFogType(self, v, id); }
 void TC SLOT(ras, 55)(void *self, float v, unsigned long id) { E.Ras_SetFogValue(self, v, id); }
 void TC SLOT(ras, 56)(void *self, unsigned long v, unsigned long id)
 { E.Ras_SetLighting(self, v, id); d7_rs(dst(R, id), 137, v == 1); }
 void TC SLOT(ras, 58)(void *self, unsigned long v, unsigned long id)
 { E.Ras_SetShading(self, v, id); d7_rs(dst(R, id), 9, v == 1 ? 2 : 1); }
-void TC SLOT(ras, 59)(void *self, unsigned long v, unsigned long id) { E.Ras_SetShadingColorSource(self, v, id); }
+/* SetShadingColorSource (0x1000bd6a): 0 = lit colour from the material, otherwise from the vertex
+   colour (with a white material) */
+void TC SLOT(ras, 59)(void *self, unsigned long v, unsigned long id)
+{
+    DevState *s = dst(R, id);
+    if (s->dev) {
+        if (v) {
+            D3DMATERIAL9 m; memset(&m, 0, sizeof m);
+            m.Diffuse = m.Ambient = (D3DCOLORVALUE){1, 1, 1, 1};
+            IDirect3DDevice9_SetMaterial(s->dev, &m);
+        }
+        d7_rs(s, 141, v != 0);                    /* COLORVERTEX */
+        d7_rs(s, 147, v ? D3DMCS_COLOR1 : D3DMCS_MATERIAL);   /* AMBIENTMATERIALSOURCE */
+        d7_rs(s, 145, v ? D3DMCS_COLOR1 : D3DMCS_MATERIAL);   /* DIFFUSEMATERIALSOURCE */
+    }
+    E.Ras_SetShadingColorSource(self, v, id);
+}
 void TC SLOT(ras, 60)(void *self, unsigned long v, unsigned long id)
 { E.Ras_SetSpecular(self, v, id); d7_rs(dst(R, id), 29, v == 1); }
 void TC SLOT(ras, 63)(void *self, unsigned char v, unsigned long id) { E.Ras_SetWaitForVSync(self, v, id); }
