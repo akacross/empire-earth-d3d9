@@ -2,6 +2,7 @@
  * renderer's behaviour (see analysis/layouts.md) onto D3D9. 3D world drawing is left to the
  * generated defaults (they log and return success). */
 #include "d9r.h"
+#include <stdio.h>
 #include <stdlib.h>
 #include <math.h>
 
@@ -204,6 +205,7 @@ static long finish_activate(void *self, unsigned long id, void *texmgr, GEWindow
     /* set by DX7 when it creates the device (0x1000a1b9): no specular, normalised normals for
        scaled model transforms, no local viewer, linear vertex fog, specular/emissive from material */
     d7_rs(s, 29, FALSE);                          /* SPECULARENABLE */
+    d7_rs(s, 136, FALSE);                         /* CLIPPING: off until a 3D draw or Set2DMode turns it on */
     d7_rs(s, 143, TRUE);                          /* NORMALIZENORMALS */
     d7_rs(s, 142, FALSE);                         /* LOCALVIEWER */
     d7_rs(s, 140, D3DFOG_LINEAR);                 /* FOGVERTEXMODE */
@@ -322,11 +324,11 @@ void TC SLOT(ras, 77)(void *self, Surf *surf, unsigned long id)          /* SetR
 {
     GEScreenRecord *rc = rec(R, id);
     DevState *s = dst(R, id);
-    if (rc->render_target != surf) {
-        if (surf) surf->base.refcount++;
-        surf_unref(rc->render_target);
-        rc->render_target = surf;
-    }
+    /* DX7 0x1000bbd3 does everything only when the target changes (BeginScene calls this every frame) */
+    if (rc->render_target == surf) return;
+    if (surf) surf->base.refcount++;
+    surf_unref(rc->render_target);
+    rc->render_target = surf;
     if (!surf || !s->dev) return;
     if (surf->kind != SK_BACK) {
         static int warned;
@@ -336,6 +338,7 @@ void TC SLOT(ras, 77)(void *self, Surf *surf, unsigned long id)          /* SetR
     if (surf->d3dsurf) IDirect3DDevice9_SetRenderTarget(s->dev, 0, surf->d3dsurf);
     if (s->bbw != surf->desc.width || s->bbh != surf->desc.height) s->mode2d = 0;
     s->bbw = surf->desc.width; s->bbh = surf->desc.height;
+    if (id < MAX_SCREENS) { R->d7[id].rtw = s->bbw; R->d7[id].rth = s->bbh; }
     ((void (TC *)(void *, const void *, unsigned long))VT(self)[62])(self, rc->viewport, id);
 }
 
@@ -425,6 +428,43 @@ static int try_reset(Ras *r, unsigned long id)
 }
 
 void movie_test_hook(unsigned long id);
+/* test hook: D9R_SHOTDIR=<windows dir> writes the back buffer as shotNNN.bmp every D9R_SHOTEVERY
+ * seconds (default 10), so a run can be checked when the desktop can't be captured */
+static void shot_hook(DevState *s)
+{
+    static int state; static char dir[MAX_PATH]; static DWORD every, t0, next;
+    if (state == 2 || !s->dev || !s->back || !s->back->d3dsurf) return;
+    DWORD now = GetTickCount();
+    if (state == 0) {
+        DWORD n = GetEnvironmentVariableA("D9R_SHOTDIR", dir, sizeof dir);
+        if (!n || n >= sizeof dir) { state = 2; return; }
+        char e[16] = "";
+        GetEnvironmentVariableA("D9R_SHOTEVERY", e, sizeof e);
+        every = atoi(e) > 0 ? (DWORD)atoi(e) * 1000 : 10000;
+        t0 = now; next = every; state = 1;
+    }
+    if (now - t0 < next) return;
+    unsigned sec = (now - t0) / 1000;
+    next += every;
+    D3DLOCKED_RECT lr;
+    if (FAILED(IDirect3DSurface9_LockRect(s->back->d3dsurf, &lr, NULL, D3DLOCK_READONLY))) return;
+    char path[MAX_PATH + 32];
+    snprintf(path, sizeof path, "%s\\shot%03u.bmp", dir, sec);
+    HANDLE f = CreateFileA(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
+    if (f != INVALID_HANDLE_VALUE) {
+        DWORD w = s->bbw, h = s->bbh, row = w * 4, wr;
+        BITMAPFILEHEADER fh = {0x4d42, (DWORD)(sizeof(BITMAPFILEHEADER) + sizeof(BITMAPINFOHEADER) + row * h), 0, 0,
+                               sizeof(BITMAPFILEHEADER) + sizeof(BITMAPINFOHEADER)};
+        BITMAPINFOHEADER ih = {sizeof ih, (LONG)w, -(LONG)h, 1, 32, BI_RGB, row * h, 0, 0, 0, 0};
+        WriteFile(f, &fh, sizeof fh, &wr, NULL);
+        WriteFile(f, &ih, sizeof ih, &wr, NULL);
+        for (DWORD y = 0; y < h; y++) WriteFile(f, (uint8_t *)lr.pBits + y * lr.Pitch, row, &wr, NULL);
+        CloseHandle(f);
+        d9log("shot %s", path);
+    }
+    IDirect3DSurface9_UnlockRect(s->back->d3dsurf);
+}
+
 long TC SLOT(ras, 66)(void *self, unsigned long id)                      /* ShowScene */
 {
     movie_test_hook(id);
@@ -432,31 +472,37 @@ long TC SLOT(ras, 66)(void *self, unsigned long id)                      /* Show
     DevState *s = dst(R, id);
     rc->frames++;
     prof_frame();
-    if (rc->frames % 12 == 0) {
+    static unsigned total;
+    total++;
+    /* statistics as DX7 0x1000ca0b: every 12 frames, then the counters (frames included) restart */
+    if (rc->frames == 12) {
         const float k = 1.0f / 12.0f;
         unsigned long now = E.TMGetTime();
-        float secs = (now - rc->stats_time) / 1000.0f;
+        float ms = (float)(now - rc->stats_time);
         rc->poly_area_per_frame = rc->poly_area_accum * k;
         rc->polys_per_frame = rc->drawn_polys * k;
         rc->scene_polys_per_frame = rc->scene_polys * k;
         rc->tex_changes_per_frame = rc->tex_changes * k;
-        if (secs > 0) {
-            rc->fps = 12.0f / secs;
-            rc->poly_area_per_sec = rc->poly_area_accum / secs;
-            rc->polys_per_sec = rc->drawn_polys / secs;
-            rc->scene_polys_per_sec = rc->scene_polys / secs;
+        if (ms <= 0.0f) {
+            rc->poly_area_per_sec = rc->polys_per_sec = rc->fps = rc->scene_polys_per_sec = 0;
+        } else {
+            rc->poly_area_per_sec = rc->poly_area_accum * 1000.0f / ms;
+            rc->polys_per_sec = rc->drawn_polys * 1000.0f / ms;
+            rc->fps = rc->frames * 1000.0f / ms;
+            rc->scene_polys_per_sec = rc->scene_polys * 1000.0f / ms;
         }
         rc->stats_time = now;
-        rc->drawn_polys = rc->scene_polys = rc->tex_changes = 0;
         rc->poly_area_accum = 0;
+        rc->drawn_polys = rc->frames = rc->scene_polys = rc->tex_changes = 0;
         static unsigned logged;
-        if (logged < 20 || rc->frames % 1200 == 0) {
+        if (logged < 20 || total % 1200 < 12) {
             logged++;
-            d9log("frame %u: %.1f fps", rc->frames, rc->fps);
+            d9log("frame %u: %.1f fps", total, rc->fps);
         }
     }
     if (!s->dev) return GE_LOST;
     if (s->in_scene) { IDirect3DDevice9_EndScene(s->dev); s->in_scene = 0; }
+    shot_hook(s);
     s->frame_cleared = 0;
     LONGLONG t0 = prof_now();
     HRESULT hr = IDirect3DDevice9_Present(s->dev, NULL, NULL, NULL, NULL);
@@ -543,10 +589,18 @@ static const DWORD CMP[8] = {1, 2, 4, 3, 6, 7, 5, 8};
 
 void TC SLOT(ras, 37)(void *self, unsigned long v, unsigned long id)
 { E.Ras_SetAlphaTesting(self, v, id); d7_rs(dst(R, id), 15, v != 0); }
+/* DX7 0x1000b2d9 returns early when the value equals the record's alpha_testing field (0x2e8) rather
+ * than alpha_compare: at activation SetAlphaTesting(0) then SetAlphaTestingCompareState(0) leaves
+ * ALPHAFUNC at its default (ALWAYS) and the record's compare field at 0xfffffff0. The engine itself
+ * only ever passes 6 (GREATER), so this matters only there. Kept as DX7 had it. */
 void TC SLOT(ras, 38)(void *self, unsigned long v, unsigned long id)
-{ E.Ras_SetAlphaTestingCompareState(self, v, id); d7_rs(dst(R, id), 25, CMPV(v)); }
+{
+    if (v == rec(R, id)->alpha_testing) return;
+    E.Ras_SetAlphaTestingCompareState(self, v, id); d7_rs(dst(R, id), 25, CMPV(v));
+}
+/* DX7 0x1000b367: value * 255, truncated (__ftol), not rounded: the engine passes 0.9, 0.5, 0.03 */
 void TC SLOT(ras, 39)(void *self, float v, unsigned long id)
-{ E.Ras_SetAlphaTestingRefValue(self, v, id); d7_rs(dst(R, id), 24, (DWORD)lroundf(v * 255.0f)); }
+{ E.Ras_SetAlphaTestingRefValue(self, v, id); d7_rs(dst(R, id), 24, (DWORD)(long)(v * 255.0f)); }
 void TC SLOT(ras, 42)(void *self, unsigned long v, unsigned long id) { E.Ras_SetAntiAliasing(self, v, id); }
 void TC SLOT(ras, 43)(void *self, unsigned long src, unsigned long dstf, unsigned long id)
 {
@@ -558,7 +612,7 @@ void TC SLOT(ras, 43)(void *self, unsigned long src, unsigned long dstf, unsigne
     d7_rs(s, 20, B[dstf < 13 ? dstf : 0]);
 }
 void TC SLOT(ras, 44)(void *self, unsigned long v, unsigned long id)
-{ E.Ras_SetColorKeying(self, v, id); d7_rs(dst(R, id), 41, v != 0); }
+{ E.Ras_SetColorKeying(self, v, id); d7_rs(dst(R, id), 41, v == 1); }
 void TC SLOT(ras, 45)(void *self, unsigned long v)
 {
     E.Ras_SetCulling(self, v);
@@ -573,7 +627,7 @@ void TC SLOT(ras, 50)(void *self, unsigned long v, unsigned long id)
 { E.Ras_SetDrawStyle(self, v, id); d7_rs(dst(R, id), 8, v == 1 ? 2 : v == 2 ? 1 : 3); }
 void TC SLOT(ras, 51)(void *self, unsigned long v, unsigned long id)
 { E.Ras_SetFog(self, v, id); d7_rs(dst(R, id), 28, v == 1); }
-static DWORD c8f(float f) { long v = lroundf(f * 255.0f); return v < 0 ? 0 : v > 255 ? 255 : (DWORD)v; }
+static DWORD c8f(float f) { long v = (long)(f * 255.0f); return v < 0 ? 0 : v > 255 ? 255 : (DWORD)v; }   /* truncated like DX7 */
 void TC SLOT(ras, 52)(void *self, const GEColor *c, unsigned long id)   /* SetFogColor: FOGCOLOR */
 {
     d7_rs(dst(R, id), 34, 0xff000000 | c8f(c->r) << 16 | c8f(c->g) << 8 | c8f(c->b));
@@ -623,7 +677,18 @@ void TC SLOT(ras, 65)(void *self, unsigned long v, unsigned long id)
 { E.Ras_SetZCompare(self, v, id); d7_rs(dst(R, id), 23, CMPV(v)); }
 
 /* ---------------------------------------------------------------- queries */
-unsigned char TC SLOT(ras, 5)(void *self, void *t, unsigned long id) { (void)self; (void)t; (void)id; return 1; }
+/* CanDoCurrentState (DX7 0x1000a71c): binds the texture through SetTexture (a side effect the engine
+ * sees: current texture, texture-change count), then asks the device whether it can draw in one pass */
+unsigned char TC SLOT(ras, 5)(void *self, void *t, unsigned long id)
+{
+    ((void (TC *)(void *, void *, unsigned long))VT(self)[61])(self, t, id);
+    DevState *s = dst(R, id);
+    DWORD passes = 0;
+    HRESULT hr = s->dev ? IDirect3DDevice9_ValidateDevice(s->dev, &passes) : E_FAIL;
+    static int n;
+    if (n < 3) { n++; d9log("CanDoCurrentState(%p) -> %08lx, %lu pass(es)", t, hr, passes); }
+    return SUCCEEDED(hr);
+}
 unsigned long TC SLOT(ras, 31)(void *self, unsigned long id, unsigned long cap) { (void)self; (void)id; (void)cap; return 0; }
 unsigned char TC SLOT(ras, 32)(void *self, unsigned long id) { (void)self; (void)id; return 1; }
 unsigned char TC SLOT(ras, 33)(void *self, unsigned long id) { (void)self; (void)id; return 0; }
@@ -942,7 +1007,7 @@ static long text_overlay(Ras *r, DevState *s, uint8_t *t, const GERect *clip)
     uint32_t bg = (uint32_t)(int)(tf[2] * 255.0f) << 16 | (uint32_t)(int)(tf[3] * 255.0f) << 8 | (uint32_t)(int)(tf[4] * 255.0f);
     int opaque = !t[0x4c];
     int shadow = (*(uint32_t *)(font + 0x20) & 0x10) != 0;
-    uint32_t shc = tf[5] + tf[6] + tf[7] > 1.5f ? 0x000000 : 0xffffff;
+    uint32_t shc = tf[5] + tf[6] + tf[7] <= 0.1f ? 0xffffff : 0x000000;   /* DX7: white shadow only under near-black text */
 
     D3DLOCKED_RECT lr;
     if (FAILED(IDirect3DTexture9_LockRect(s->txt_tex, 0, &lr, NULL, D3DLOCK_DISCARD))) return GE_FAIL;
@@ -1009,7 +1074,7 @@ static long draw_text(Ras *r, uint8_t *t, Surf *surf, const GERect *clip)
     long rv = GE_OK;
     if (!dc) { rv = GE_FAIL; goto out; }
     float *tf = (float *)t;
-    SetBkMode(dc, t[0x4c] ? TRANSPARENT : OPAQUE);
+    int oldbkmode = SetBkMode(dc, t[0x4c] ? TRANSPARENT : OPAQUE);
     COLORREF fg = RGB((int)(tf[5] * 255.0f), (int)(tf[6] * 255.0f), (int)(tf[7] * 255.0f));
     COLORREF oldfg = SetTextColor(dc, fg);
     COLORREF oldbg = SetBkColor(dc, RGB((int)(tf[2] * 255.0f), (int)(tf[3] * 255.0f), (int)(tf[4] * 255.0f)));
@@ -1032,8 +1097,8 @@ static long draw_text(Ras *r, uint8_t *t, Surf *surf, const GERect *clip)
         opt = ETO_CLIPPED;
     }
     if (*(uint32_t *)(font + 0x20) & 0x10) {
-        int dark = tf[5] + tf[6] + tf[7] > 1.5f;
-        SetTextColor(dc, dark ? RGB(0, 0, 0) : RGB(255, 255, 255));
+        int white = tf[5] + tf[6] + tf[7] <= 0.1f;    /* DX7 0x10003328: white shadow only under near-black text */
+        SetTextColor(dc, white ? RGB(255, 255, 255) : RGB(0, 0, 0));
         ExtTextOutA(dc, (int)x + 1, (int)y + 1, opt, clip ? &rc : NULL, str, len, NULL);
         SetTextColor(dc, fg);
     }
@@ -1041,6 +1106,7 @@ static long draw_text(Ras *r, uint8_t *t, Surf *surf, const GERect *clip)
     SelectObject(dc, oldfont);
     SetTextColor(dc, oldfg);
     SetBkColor(dc, oldbg);
+    SetBkMode(dc, oldbkmode);
     E.URef_Dereference(font);
 out:
     if (locked_here) ((long (TC *)(void *))svt[30])(surf);
