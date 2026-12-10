@@ -1,0 +1,173 @@
+/* Screens (one per D3D9 adapter): video modes, the game window, the surface factory. */
+#include "d9r.h"
+#include <stdlib.h>
+
+#define SC ((Screen *)self)
+
+static BOOL CALLBACK mon_cb(HMONITOR m, HDC dc, LPRECT r, LPARAM p) { (void)m; (void)dc; (void)r; (void)p; return TRUE; }
+
+static int mode_cmp(const void *a, const void *b)
+{
+    const GEVideoMode *x = a, *y = b;
+    if (x->bpp != y->bpp) return (int)x->bpp - (int)y->bpp;
+    if (x->width != y->width) return (int)x->width - (int)y->width;
+    if (x->height != y->height) return (int)x->height - (int)y->height;
+    return (int)x->refresh - (int)y->refresh;
+}
+
+Screen *screen_new(Ras *r, UINT adapter)
+{
+    (void)mon_cb;
+    Screen *s = calloc(1, sizeof *s);
+    if (!s) return NULL;
+    s->base.vt = scr_vtbl;
+    s->ras = r;
+    s->adapter = adapter;
+    s->mon = IDirect3D9_GetAdapterMonitor(r->d3d, adapter);
+    D3DADAPTER_IDENTIFIER9 id;
+    char name[256] = "Direct3D 9 display";
+    if (SUCCEEDED(IDirect3D9_GetAdapterIdentifier(r->d3d, adapter, 0, &id)))
+        lstrcpynA(name, id.Description, sizeof name);
+    E.UString_ctor(s->name, name);
+    MONITORINFO mi = {sizeof mi};
+    if (GetMonitorInfoA(s->mon, &mi))
+        s->desktop = (GERect){(float)mi.rcMonitor.bottom, (float)mi.rcMonitor.left, (float)mi.rcMonitor.right, (float)mi.rcMonitor.top};
+    /* modes: X8R8G8B8 as 32-bit (format 1), R5G6B5 as 16-bit (format 7) */
+    static const struct { D3DFORMAT f; uint32_t bpp, fmt; } F[2] = {{D3DFMT_R5G6B5, 16, 7}, {D3DFMT_X8R8G8B8, 32, 1}};
+    UINT total = 0;
+    for (int k = 0; k < 2; k++) total += IDirect3D9_GetAdapterModeCount(r->d3d, adapter, F[k].f);
+    s->modes = calloc(total ? total : 1, sizeof *s->modes);
+    for (int k = 0; k < 2; k++) {
+        UINT n = IDirect3D9_GetAdapterModeCount(r->d3d, adapter, F[k].f);
+        for (UINT i = 0; i < n; i++) {
+            D3DDISPLAYMODE m;
+            if (FAILED(IDirect3D9_EnumAdapterModes(r->d3d, adapter, F[k].f, i, &m))) continue;
+            if (m.Width < 640 || m.Height < 480) continue;
+            GEVideoMode gm = {m.Width, m.Height, m.RefreshRate, F[k].bpp, F[k].fmt};
+            int dup = 0;   /* the engine has no use for refresh variants: keep one per size and depth */
+            for (UINT j = 0; j < s->nmodes; j++)
+                if (s->modes[j].width == gm.width && s->modes[j].height == gm.height && s->modes[j].bpp == gm.bpp) {
+                    if (gm.refresh > s->modes[j].refresh) s->modes[j].refresh = gm.refresh;
+                    dup = 1;
+                }
+            if (!dup) s->modes[s->nmodes++] = gm;
+        }
+    }
+    qsort(s->modes, s->nmodes, sizeof *s->modes, mode_cmp);
+    s->modes_last = s->modes + s->nmodes;
+    s->modes_end = s->modes + (total ? total : 1);
+    s->name_ptr = s->name;
+    s->ddraw_obj = (FakeCom){dd7_vtbl, s};
+    s->ddraw = &s->ddraw_obj;
+    s->attached = s->shares_primary = s->magf = s->minf = s->dev32 = s->tex32 = 1;
+    D3DDISPLAYMODE cur;
+    IDirect3D9_GetAdapterDisplayMode(r->d3d, adapter, &cur);
+    for (UINT j = 0; j < s->nmodes; j++)
+        if (s->modes[j].width == cur.Width && s->modes[j].height == cur.Height && s->modes[j].bpp == 32) s->cur = j;
+    d9log("screen %p adapter %u '%s': %u modes, desktop %ux%u", (void *)s, adapter, name, s->nmodes, cur.Width, cur.Height);
+    return s;
+}
+
+long TC SLOT(scr, 0)(void *self, const GEWindow *w, unsigned char fs)    /* Capture */
+{
+    (void)w;
+    SC->fullscreen = fs;
+    d9log("Capture(%s)", fs ? "fullscreen" : "windowed");
+    return GE_OK;
+}
+
+static const int FMT_BPP[12] = {32, 32, 16, 16, 16, 16, 16, 16, 4, 32, 24, 16};
+
+long TC SLOT(scr, 1)(void *self, GESurfDesc *d, Surf **out)               /* CreateSurface */
+{
+    *out = NULL;
+    if (d->fmt == 12 || d->fmt == 13) { d->fmt = d->fmt == 12 ? 10 : 9; }
+    if (d->fmt < 12) d->depth = FMT_BPP[d->fmt];
+    if (d->fmt == 4 || d->fmt == 6) {
+        static int w;
+        if (!w++) d9log("CreateSurface: format %u (R5G5B5A1/X1) requested, emulated in software", d->fmt);
+    }
+    SurfKind kind = SK_MEM;
+    switch (d->type) {
+    case 0: case 2: kind = SK_FRONT; break;
+    case 3: kind = SK_ZBUF; break;
+    }
+    Surf *s = surf_new(SC, d, kind);
+    if (!s) { d9log("CreateSurface type %u fmt %u %ux%u: out of memory", d->type, d->fmt, d->width, d->height); return GE_FAIL; }
+    if (d->type == 6 && d->mips > 1) {           /* mip chain: attached levels at half size */
+        Surf *prev = s;
+        uint32_t w = d->width, h = d->height;
+        for (uint32_t i = 1; i < d->mips; i++) {
+            w = w > 1 ? w / 2 : 1; h = h > 1 ? h / 2 : 1;
+            GESurfDesc ld = *d;
+            ld.type = 7; ld.width = w; ld.height = h; ld.mips = 0;
+            Surf *l = surf_new(SC, &ld, SK_MEM);
+            if (!l) break;
+            l->parent = s; l->level = i;
+            prev->attached = l;
+            prev->att_first = &prev->attached; prev->att_last = prev->att_end = prev->att_first + 1;
+            prev = l;
+        }
+    }
+    static unsigned logged;
+    if (logged++ < 40) d9log("CreateSurface type %u fmt %u %ux%u mips %u ck %u -> %p", d->type, d->fmt, d->width, d->height, d->mips, d->colorkey, (void *)s);
+    *out = s;
+    return GE_OK;
+}
+
+/* CreateAWindow(pos, w, h, class, title, out, style, parent) */
+long TC SLOT(scr, 2)(void *self, const GE2DPoint *pos, unsigned long w, unsigned long h, uint8_t *cls, uint8_t *title,
+                     GEWindow **out, unsigned long style, GEWindow *parent)
+{
+    (void)self;
+    const char *c = *(const char **)(cls + 4), *t = *(const char **)(title + 4);
+    DWORD ws;
+    int x = (int)pos->x, y = (int)pos->y, ww = (int)w, hh = (int)h;
+    HWND ph = NULL;
+    if (style == 1) {
+        ws = 0x10cf0000;
+        RECT r = {0, 0, (LONG)w, (LONG)h};
+        AdjustWindowRect(&r, 0xcf0000, FALSE);
+        ww = r.right - r.left; hh = r.bottom - r.top;
+    } else if (parent) {
+        ws = 0xd0000000;
+        ph = parent->hwnd;
+    } else {
+        ws = 0x90000000;
+    }
+    HWND hwnd = CreateWindowExA(8, c, t, ws, x, y, ww, hh, ph, NULL, *E.GEScreen_sInstance, NULL);
+    d9log("CreateAWindow('%s', '%s', %d,%d %lux%lu style %lu) -> %p", c ? c : "", t ? t : "", x, y, w, h, style, (void *)hwnd);
+    if (!hwnd) { *out = NULL; return GE_FAIL; }
+    GEWindow *g = calloc(1, sizeof *g);
+    g->hwnd = hwnd; g->width = w; g->height = h; g->flags = style; g->flag18 = 1;
+    *out = g;
+    return GE_OK;
+}
+
+unsigned char TC SLOT(scr, 3)(void *self) { (void)self; return 1; }
+unsigned char TC SLOT(scr, 4)(void *self) { (void)self; return 1; }
+unsigned char TC SLOT(scr, 5)(void *self) { (void)self; return 1; }
+unsigned char TC SLOT(scr, 6)(void *self) { (void)self; return 1; }
+unsigned char TC SLOT(scr, 7)(void *self) { (void)self; return 1; }
+const GEVideoMode *TC SLOT(scr, 8)(void *self) { return &SC->modes[SC->cur]; }
+unsigned long TC SLOT(scr, 9)(void *self) { return SC->cur; }
+const GERect *TC SLOT(scr, 10)(void *self) { return &SC->desktop; }
+unsigned char TC SLOT(scr, 11)(void *self) { return (unsigned char)SC->fullscreen; }
+const GEVideoMode *TC SLOT(scr, 12)(void *self, unsigned long i) { return &SC->modes[i < SC->nmodes ? i : 0]; }
+unsigned long TC SLOT(scr, 13)(void *self) { return SC->nmodes; }
+const void *TC SLOT(scr, 14)(void *self) { return SC->name; }
+unsigned char TC SLOT(scr, 15)(void *self) { (void)self; return 1; }
+long TC SLOT(scr, 16)(void *self, const GEWindow *w) { (void)w; SC->fullscreen = 0; return GE_OK; }
+long TC SLOT(scr, 17)(void *self) { (void)self; return GE_OK; }
+long TC SLOT(scr, 18)(void *self, unsigned long i)
+{
+    if (i >= SC->nmodes) return GE_FAIL;
+    SC->cur = i;
+    d9log("SetMode(%lu) = %ux%ux%u", i, SC->modes[i].width, SC->modes[i].height, SC->modes[i].bpp);
+    return GE_OK;
+}
+void *TC SLOT(scr, 19)(void *self, unsigned flags)                        /* deleting destructor */
+{
+    if (flags & 1) { free(SC->modes); free(self); }
+    return self;
+}

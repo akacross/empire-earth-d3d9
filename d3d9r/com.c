@@ -1,0 +1,471 @@
+/* Stand-in DirectDraw 7 / Direct3D 7 objects.
+ *
+ * dreXmod (and possibly other mods) read the DX7 renderer's private objects: the IDirectDraw7 at
+ * DX7Screen+0x30, the IDirect3DDevice7 at rasterizer+0x6c[id]+0x1c, the IDirectDrawSurface7 at
+ * DX7Surface+0x48. These objects sit at those places. The methods seen in use are implemented on top of
+ * the D3D9 device; every other method is a generated default (gen.py, comtables.py) that logs its first
+ * calls with the caller's address and returns E_NOTIMPL.
+ */
+#include "d9r.h"
+#include <stdlib.h>
+
+#define COMM(pre, n) pre##_m##n
+#define OWN(T) ((T)((FakeCom *)self)->owner)
+#define E_NOTIMPL_ 0x80004001
+#define E_NOINTERFACE_ 0x80004002
+#define E_FAIL_ 0x80004005
+
+extern const char *d9_com_names[3 * 64];
+static volatile LONG g_com_calls[3 * 64];
+
+void d9_com_unimpl(int code, void *self, void *caller)
+{
+    if (code < 0 || code >= 3 * 64) return;
+    LONG n = InterlockedIncrement(&g_com_calls[code]);
+    if (n <= 3 || n == 100 || n == 10000)
+        d9log("COM UNIMPLEMENTED %s (call %ld) this=%p caller=%p", d9_com_names[code] ? d9_com_names[code] : "?", n, self, caller);
+}
+
+/* first call of an implemented method, so the log shows what is in use */
+#define SEEN(cid, i) do { static int once_; if (!once_++) d9log("COM first call: %s", d9_com_names[(cid) * 64 + (i)]); } while (0)
+
+/* ---------------------------------------------------------------- shared helpers */
+void fmt_pf(uint32_t fmt, uint32_t pf[8]);   /* surface.c: DDPIXELFORMAT for a format index */
+int fmt_from_pf(const uint32_t pf[8]);
+void surf_destroy(Surf *s);
+
+typedef struct {                 /* DDSURFACEDESC2, 0x7c bytes */
+    DWORD size, flags, height, width;
+    LONG pitch;
+    DWORD backbuffers, refresh_or_mips, alphabits, reserved;
+    void *surface;
+    DWORD ck[8];
+    DWORD pf[8];
+    DWORD caps[4];
+    DWORD texstage;
+} DDSD2;
+_Static_assert(sizeof(DDSD2) == 0x7c, "DDSURFACEDESC2");
+
+#define DDSD_CAPS 1
+#define DDSD_HEIGHT 2
+#define DDSD_WIDTH 4
+#define DDSD_PITCH 8
+#define DDSD_LPSURFACE 0x800
+#define DDSD_PIXELFORMAT 0x1000
+#define DDSD_REFRESHRATE 0x40000
+
+static HRESULT qi_none(void **ppv) { if (ppv) *ppv = NULL; return E_NOINTERFACE_; }
+
+/* ---------------------------------------------------------------- IDirectDraw7 */
+HRESULT WINAPI COMM(dd7, 0)(void *self, const void *riid, void **ppv) { SEEN(0, 0); return qi_none(ppv); }
+ULONG WINAPI COMM(dd7, 1)(void *self) { return 2; }
+ULONG WINAPI COMM(dd7, 2)(void *self) { return 1; }
+
+/* CreateSurface: dreXmod makes its own textures here (caps TEXTURE, a format from EnumTextureFormats) */
+HRESULT WINAPI COMM(dd7, 6)(void *self, DDSD2 *d, FakeCom **out, void *outer)
+{
+    SEEN(0, 6);
+    Screen *sc = OWN(Screen *);
+    if (!d || !out) return E_FAIL_;
+    *out = NULL;
+    DWORD caps = (d->flags & DDSD_CAPS) ? d->caps[0] : 0;
+    GESurfDesc g = {0};
+    if (caps & 0x200) {                          /* a second primary surface: not something we can hand out */
+        d9log("dd7 CreateSurface: primary surface requested (caps %08lx), refused", caps);
+        return 0x88760234;                       /* DDERR_PRIMARYSURFACEALREADYEXISTS */
+    }
+    int fmt = (d->flags & DDSD_PIXELFORMAT) ? fmt_from_pf((const uint32_t *)d->pf) : 1;
+    if (fmt < 0) {
+        d9log("dd7 CreateSurface: unsupported pixel format flags %08lx bpp %lu masks %08lx %08lx %08lx %08lx",
+              d->pf[1], d->pf[3], d->pf[4], d->pf[5], d->pf[6], d->pf[7]);
+        return 0x88760091;                       /* DDERR_INVALIDPIXELFORMAT */
+    }
+    g.fmt = fmt;
+    g.width = (d->flags & DDSD_WIDTH) ? d->width : 1;
+    g.height = (d->flags & DDSD_HEIGHT) ? d->height : 1;
+    g.type = (caps & 0x1000) ? 5 : (caps & 0x800) ? 4 : 1;
+    g.depth = fmt == 8 ? 4 : (fmt <= 1 ? 32 : 16);
+    if (d->flags & 0x10000) g.colorkey = 1;      /* DDSD_CKSRCBLT */
+    Surf *s = surf_new(sc, &g, SK_MEM);
+    if (!s) return 0x8007000E;                   /* E_OUTOFMEMORY */
+    s->com_ref = 1;
+    if (g.colorkey) { s->ckpacked = d->ck[6]; s->has_ck = 1; }
+    static int n;
+    if (n++ < 20) d9log("dd7 CreateSurface %lux%lu caps %08lx fmt %d -> %p", g.width, g.height, caps, fmt, (void *)s);
+    *out = s->dds;
+    return 0;
+}
+
+HRESULT WINAPI COMM(dd7, 12)(void *self, DDSD2 *d)                      /* GetDisplayMode */
+{
+    SEEN(0, 12);
+    Screen *sc = OWN(Screen *);
+    if (!d) return E_FAIL_;
+    const GEVideoMode *m = &sc->modes[sc->cur];
+    D3DDISPLAYMODE dm;
+    UINT w = m->width, h = m->height, rr = m->refresh;
+    if (!sc->fullscreen && SUCCEEDED(IDirect3D9_GetAdapterDisplayMode(sc->ras->d3d, sc->adapter, &dm))) {
+        w = dm.Width; h = dm.Height; rr = dm.RefreshRate;
+    }
+    DWORD size = d->size ? d->size : sizeof *d;
+    memset(d, 0, size < sizeof *d ? size : sizeof *d);
+    d->size = size;
+    d->flags = DDSD_HEIGHT | DDSD_WIDTH | DDSD_PITCH | DDSD_PIXELFORMAT | DDSD_REFRESHRATE;
+    d->width = w; d->height = h; d->pitch = w * (m->bpp / 8); d->refresh_or_mips = rr;
+    fmt_pf(m->bpp == 16 ? 7 : 1, (uint32_t *)d->pf);
+    return 0;
+}
+HRESULT WINAPI COMM(dd7, 15)(void *self, DWORD *f) { SEEN(0, 15); Screen *sc = OWN(Screen *); if (f) *f = sc->modes[sc->cur].refresh; return 0; }
+HRESULT WINAPI COMM(dd7, 23)(void *self, void *caps, DWORD *total, DWORD *freem)
+{
+    SEEN(0, 23);
+    if (total) *total = 256u << 20;
+    if (freem) *freem = 256u << 20;
+    return 0;
+}
+HRESULT WINAPI COMM(dd7, 25)(void *self) { SEEN(0, 25); return 0; }
+HRESULT WINAPI COMM(dd7, 26)(void *self) { return 0; }
+
+/* ---------------------------------------------------------------- IDirectDrawSurface7 */
+#define SV(self) OWN(Surf *)
+static void **srfvt(Surf *s) { return *(void ***)s; }
+
+HRESULT WINAPI COMM(dds7, 0)(void *self, const void *riid, void **ppv) { SEEN(1, 0); return qi_none(ppv); }
+ULONG WINAPI COMM(dds7, 1)(void *self)
+{
+    Surf *s = SV(self);
+    return s->com_ref ? (ULONG)InterlockedIncrement(&s->com_ref) : 2;
+}
+ULONG WINAPI COMM(dds7, 2)(void *self)
+{
+    Surf *s = SV(self);
+    if (!s->com_ref) return 1;
+    LONG n = InterlockedDecrement(&s->com_ref);
+    if (n == 0) surf_destroy(s);
+    return (ULONG)n;
+}
+
+static DWORD caps_of(Surf *s)
+{
+    switch (s->desc.type) {
+    case 0: return 0x200 | 0x4000 | 0x2000;                  /* primary, video memory, 3D device */
+    case 2: return 0x200 | 0x8 | 0x10 | 0x4000 | 0x2000;     /* primary flip chain */
+    case 7: return s->parent ? 0x1000 | 0x400000 : 0x4 | 0x4000 | 0x2000;   /* mip level or back buffer */
+    case 3: return 0x20000 | 0x4000;
+    case 4: return 0x40 | 0x800;
+    case 5: return 0x1000;
+    case 6: return 0x1000 | 0x400000 | 0x8;
+    default: return 0x40 | 0x4000;
+    }
+}
+
+/* BltFast(x, y, src, srcrect, trans): dreXmod copies between its own textures with it */
+HRESULT WINAPI COMM(dds7, 7)(void *self, DWORD x, DWORD y, FakeCom *src, RECT *sr, DWORD trans)
+{
+    SEEN(1, 7);
+    Surf *d = SV(self);
+    if (!src || src->vt != dds7_vtbl) return E_FAIL_;
+    Surf *s = (Surf *)src->owner;
+    RECT r = sr ? *sr : (RECT){0, 0, (LONG)s->desc.width, (LONG)s->desc.height};
+    RECT dr = {(LONG)x, (LONG)y, (LONG)x + (r.right - r.left), (LONG)y + (r.bottom - r.top)};
+    return surf_copy(s, &r, d, &dr, (trans & 1) != 0) == GE_OK ? 0 : E_FAIL_;
+}
+/* Blt(dstrect, src, srcrect, flags, fx): copies (DDBLT_KEYSRC) and colour fills (DDBLT_COLORFILL) */
+HRESULT WINAPI COMM(dds7, 5)(void *self, RECT *dr, FakeCom *src, RECT *sr, DWORD flags, DWORD *fx)
+{
+    SEEN(1, 5);
+    Surf *d = SV(self);
+    RECT full = {0, 0, (LONG)d->desc.width, (LONG)d->desc.height};
+    if (flags & 0x400) return surf_fill_packed(d, dr ? dr : &full, fx ? fx[0x50 / 4] : 0) == GE_OK ? 0 : E_FAIL_;
+    if (!src || src->vt != dds7_vtbl) {
+        static int n;
+        if (n++ < 5) d9log("dds7 Blt: unsupported flags %08lx src %p", flags, (void *)src);
+        return E_FAIL_;
+    }
+    Surf *s = (Surf *)src->owner;
+    RECT r = sr ? *sr : (RECT){0, 0, (LONG)s->desc.width, (LONG)s->desc.height};
+    return surf_copy(s, &r, d, dr ? dr : &full, (flags & 0x8000) != 0) == GE_OK ? 0 : E_FAIL_;
+}
+
+HRESULT WINAPI COMM(dds7, 14)(void *self, DWORD *caps)                  /* GetCaps */
+{
+    SEEN(1, 14);
+    if (!caps) return E_FAIL_;
+    caps[0] = caps_of(SV(self)); caps[1] = caps[2] = caps[3] = 0;
+    return 0;
+}
+HRESULT WINAPI COMM(dds7, 16)(void *self, DWORD flags, DWORD *key)       /* GetColorKey */
+{
+    SEEN(1, 16);
+    Surf *s = SV(self);
+    if (!s->has_ck) return 0x887600D7;   /* DDERR_NOCOLORKEY */
+    if (key) key[0] = key[1] = s->ckpacked;
+    return 0;
+}
+HRESULT WINAPI COMM(dds7, 29)(void *self, DWORD flags, DWORD *key)       /* SetColorKey */
+{
+    SEEN(1, 29);
+    Surf *s = SV(self);
+    if (key) { s->ckpacked = key[0]; s->has_ck = 1; } else s->has_ck = 0;
+    (s->parent ? s->parent : s)->dirty = 1;
+    return 0;
+}
+HRESULT WINAPI COMM(dds7, 17)(void *self, HDC *dc)                       /* GetDC */
+{
+    SEEN(1, 17);
+    Surf *s = SV(self);
+    if (((long (TC *)(void *))srfvt(s)[29])(s) != GE_OK) return E_FAIL_;
+    *dc = ((HDC (TC *)(void *))srfvt(s)[22])(s);
+    return *dc ? 0 : E_FAIL_;
+}
+HRESULT WINAPI COMM(dds7, 26)(void *self, HDC dc) { SEEN(1, 26); Surf *s = SV(self); ((long (TC *)(void *))srfvt(s)[30])(s); return 0; }
+HRESULT WINAPI COMM(dds7, 21)(void *self, DWORD *pf) { SEEN(1, 21); if (pf) fmt_pf(SV(self)->desc.fmt, (uint32_t *)pf); return 0; }
+
+static void fill_desc(Surf *s, DDSD2 *d)
+{
+    DWORD size = d->size ? d->size : sizeof *d;
+    memset(d, 0, size < sizeof *d ? size : sizeof *d);
+    d->size = size;
+    d->flags = DDSD_CAPS | DDSD_HEIGHT | DDSD_WIDTH | DDSD_PITCH | DDSD_PIXELFORMAT;
+    d->width = s->desc.width; d->height = s->desc.height;
+    d->pitch = s->pitch ? s->pitch : s->desc.width * 4;
+    d->backbuffers = s->desc.backbuffers;
+    fmt_pf(s->kind == SK_BACK ? 1 : s->desc.fmt, (uint32_t *)d->pf);
+    d->caps[0] = caps_of(s);
+}
+HRESULT WINAPI COMM(dds7, 22)(void *self, DDSD2 *d) { SEEN(1, 22); if (!d) return E_FAIL_; fill_desc(SV(self), d); return 0; }
+HRESULT WINAPI COMM(dds7, 24)(void *self) { return 0; }                  /* IsLost */
+HRESULT WINAPI COMM(dds7, 27)(void *self) { return 0; }                  /* Restore */
+HRESULT WINAPI COMM(dds7, 25)(void *self, RECT *r, DDSD2 *d, DWORD flags, HANDLE ev)   /* Lock */
+{
+    SEEN(1, 25);
+    Surf *s = SV(self);
+    if (((long (TC *)(void *))srfvt(s)[26])(s) != GE_OK) return E_FAIL_;
+    if (d) {
+        fill_desc(s, d);
+        d->flags |= DDSD_LPSURFACE;
+        uint8_t *p = s->bits;
+        if (r && p) p += r->top * s->pitch + r->left * (s->bpp / 8);
+        d->surface = p;
+    }
+    return 0;
+}
+HRESULT WINAPI COMM(dds7, 32)(void *self, RECT *r) { SEEN(1, 32); Surf *s = SV(self); ((long (TC *)(void *))srfvt(s)[31])(s); return 0; }
+
+/* ---------------------------------------------------------------- IDirect3DDevice7 */
+#define DS(self) OWN(DevState *)
+#define NODEV(s) if (!(s)->dev) return E_FAIL_
+
+HRESULT WINAPI COMM(d3d7, 0)(void *self, const void *riid, void **ppv) { SEEN(2, 0); return qi_none(ppv); }
+ULONG WINAPI COMM(d3d7, 1)(void *self) { return 2; }
+ULONG WINAPI COMM(d3d7, 2)(void *self) { return 1; }
+
+HRESULT WINAPI COMM(d3d7, 4)(void *self, HRESULT (WINAPI *cb)(void *pf, void *ctx), void *ctx)   /* EnumTextureFormats */
+{
+    SEEN(2, 4);
+    static const uint32_t fmts[] = {0, 1, 2, 3, 5, 7, 8};
+    for (unsigned i = 0; i < sizeof fmts / sizeof *fmts; i++) {
+        uint32_t pf[8];
+        fmt_pf(fmts[i], pf);
+        if (cb(pf, ctx) == 0) break;     /* D3DENUMRET_CANCEL */
+    }
+    return 0;
+}
+HRESULT WINAPI COMM(d3d7, 5)(void *self)                                 /* BeginScene */
+{
+    SEEN(2, 5);
+    DevState *s = DS(self); NODEV(s);
+    if (!s->in_scene && SUCCEEDED(IDirect3DDevice9_BeginScene(s->dev))) s->in_scene = 1;
+    return 0;
+}
+HRESULT WINAPI COMM(d3d7, 6)(void *self) { SEEN(2, 6); return 0; }       /* EndScene: ShowScene ends the scene */
+
+HRESULT WINAPI COMM(d3d7, 10)(void *self, DWORD n, const D3DRECT *r, DWORD flags, D3DCOLOR c, float z, DWORD st)
+{
+    SEEN(2, 10);
+    DevState *s = DS(self); NODEV(s);
+    if (!s->zbuf) flags &= ~(D3DCLEAR_ZBUFFER | D3DCLEAR_STENCIL);
+    return IDirect3DDevice9_Clear(s->dev, n, r, flags, c, z, st);
+}
+
+static D3DTRANSFORMSTATETYPE xf7(DWORD t) { return t == 1 ? D3DTS_WORLD : t >= 4 && t <= 6 ? D3DTS_WORLDMATRIX(t - 3) : (D3DTRANSFORMSTATETYPE)t; }
+HRESULT WINAPI COMM(d3d7, 11)(void *self, DWORD t, const D3DMATRIX *m)
+{
+    SEEN(2, 11);
+    DevState *s = DS(self); NODEV(s);
+    s->mode2d = s->mode3d = 0;
+    return IDirect3DDevice9_SetTransform(s->dev, xf7(t), m);
+}
+HRESULT WINAPI COMM(d3d7, 12)(void *self, DWORD t, D3DMATRIX *m)
+{
+    SEEN(2, 12);
+    DevState *s = DS(self); NODEV(s);
+    return IDirect3DDevice9_GetTransform(s->dev, xf7(t), m);
+}
+HRESULT WINAPI COMM(d3d7, 13)(void *self, const D3DVIEWPORT9 *v) { SEEN(2, 13); DevState *s = DS(self); NODEV(s); return IDirect3DDevice9_SetViewport(s->dev, v); }
+HRESULT WINAPI COMM(d3d7, 15)(void *self, D3DVIEWPORT9 *v) { SEEN(2, 15); DevState *s = DS(self); NODEV(s); return IDirect3DDevice9_GetViewport(s->dev, v); }
+HRESULT WINAPI COMM(d3d7, 16)(void *self, const D3DMATERIAL9 *m) { SEEN(2, 16); DevState *s = DS(self); NODEV(s); return IDirect3DDevice9_SetMaterial(s->dev, m); }
+HRESULT WINAPI COMM(d3d7, 17)(void *self, D3DMATERIAL9 *m) { SEEN(2, 17); DevState *s = DS(self); NODEV(s); return IDirect3DDevice9_GetMaterial(s->dev, m); }
+HRESULT WINAPI COMM(d3d7, 18)(void *self, DWORD i, const D3DLIGHT9 *l) { SEEN(2, 18); DevState *s = DS(self); NODEV(s); return IDirect3DDevice9_SetLight(s->dev, i, l); }
+HRESULT WINAPI COMM(d3d7, 19)(void *self, DWORD i, D3DLIGHT9 *l) { SEEN(2, 19); DevState *s = DS(self); NODEV(s); return IDirect3DDevice9_GetLight(s->dev, i, l); }
+HRESULT WINAPI COMM(d3d7, 44)(void *self, DWORD i, BOOL on) { SEEN(2, 44); DevState *s = DS(self); NODEV(s); return IDirect3DDevice9_LightEnable(s->dev, i, on); }
+HRESULT WINAPI COMM(d3d7, 45)(void *self, DWORD i, BOOL *on) { SEEN(2, 45); DevState *s = DS(self); NODEV(s); return IDirect3DDevice9_GetLightEnable(s->dev, i, on); }
+
+HRESULT WINAPI COMM(d3d7, 20)(void *self, DWORD st, DWORD v) { SEEN(2, 20); DevState *s = DS(self); NODEV(s); d7_rs(s, st, v); return 0; }
+HRESULT WINAPI COMM(d3d7, 21)(void *self, DWORD st, DWORD *v) { SEEN(2, 21); DevState *s = DS(self); if (v) *v = st < 256 ? s->rs[st] : 0; return 0; }
+HRESULT WINAPI COMM(d3d7, 37)(void *self, DWORD stage, DWORD t, DWORD v) { SEEN(2, 37); DevState *s = DS(self); NODEV(s); d7_tss(s, stage, t, v); return 0; }
+HRESULT WINAPI COMM(d3d7, 36)(void *self, DWORD stage, DWORD t, DWORD *v)
+{
+    SEEN(2, 36);
+    DevState *s = DS(self);
+    if (v) *v = stage < 2 && t < 32 ? s->tss[stage][t] : 0;
+    return 0;
+}
+HRESULT WINAPI COMM(d3d7, 38)(void *self, DWORD *passes) { SEEN(2, 38); if (passes) *passes = 1; return 0; }
+
+HRESULT WINAPI COMM(d3d7, 35)(void *self, DWORD stage, FakeCom *tex)    /* SetTexture */
+{
+    SEEN(2, 35);
+    DevState *s = DS(self); NODEV(s);
+    IDirect3DTexture9 *t = NULL;
+    if (tex) {
+        if (tex->vt != dds7_vtbl) { d9log("d3d7 SetTexture: foreign surface %p", (void *)tex); return E_FAIL_; }
+        t = surf_texture((Surf *)tex->owner, s->dev);
+    }
+    if (stage == 0) { s->tex_bound = (void *)-1; s->d7tex = t; }
+    return IDirect3DDevice9_SetTexture(s->dev, stage, (IDirect3DBaseTexture9 *)t);
+}
+
+static UINT fvf_stride(DWORD fvf)
+{
+    UINT n = 0;
+    switch (fvf & 0x0e) {
+    case 0x02: n = 12; break;          /* XYZ */
+    case 0x04: n = 16; break;          /* XYZRHW */
+    case 0x06: n = 16; break;          /* XYZB1 */
+    case 0x08: n = 20; break;
+    case 0x0a: n = 24; break;
+    case 0x0c: n = 28; break;
+    case 0x0e: n = 32; break;
+    }
+    if (fvf & 0x10) n += 12;           /* NORMAL */
+    if (fvf & 0x40) n += 4;            /* DIFFUSE */
+    if (fvf & 0x80) n += 4;            /* SPECULAR */
+    UINT ntex = (fvf >> 8) & 15;
+    for (UINT i = 0; i < ntex; i++) {
+        static const UINT sz[4] = {8, 12, 16, 4};
+        n += sz[(fvf >> (16 + i * 2)) & 3];
+    }
+    return n;
+}
+static UINT prims(D3DPRIMITIVETYPE t, UINT n)
+{
+    switch (t) {
+    case D3DPT_POINTLIST: return n;
+    case D3DPT_LINELIST: return n / 2;
+    case D3DPT_LINESTRIP: return n ? n - 1 : 0;
+    case D3DPT_TRIANGLELIST: return n / 3;
+    default: return n > 2 ? n - 2 : 0;
+    }
+}
+
+/* Around draws issued through the stand-in device. dreXmod sets no stage states and relies on what the
+ * renderer left; when it binds its own texture onto a disabled stage 0, modulate it with the diffuse. */
+typedef struct { DWORD cop, ca1, ca2, aop, aa1, aa2; int fixed; } StageFix;
+static void d7draw_begin(DevState *s, D3DPRIMITIVETYPE t, DWORD fvf, UINT n, StageFix *f)
+{
+    IDirect3DDevice9 *d = s->dev;
+    f->fixed = 0;
+    IDirect3DDevice9_GetTextureStageState(d, 0, D3DTSS_COLOROP, &f->cop);
+    IDirect3DDevice9_GetTextureStageState(d, 0, D3DTSS_ALPHAOP, &f->aop);
+    static int logged;
+    if (logged < 8) {
+        logged++;
+        DWORD ab = 0, sb = 0, db = 0, at = 0;
+        IDirect3DDevice9_GetRenderState(d, D3DRS_ALPHABLENDENABLE, &ab);
+        IDirect3DDevice9_GetRenderState(d, D3DRS_SRCBLEND, &sb);
+        IDirect3DDevice9_GetRenderState(d, D3DRS_DESTBLEND, &db);
+        IDirect3DDevice9_GetRenderState(d, D3DRS_ALPHATESTENABLE, &at);
+        d9log("d3d7 draw: prim %d fvf %08lx n %u tex %p colorop %lu alphaop %lu blend %lu (%lu,%lu) atest %lu",
+              t, fvf, n, s->d7tex, f->cop, f->aop, ab, sb, db, at);
+    }
+    if (s->d7tex && (f->cop == D3DTOP_DISABLE || f->cop == D3DTOP_SELECTARG2)) {
+        IDirect3DDevice9_GetTextureStageState(d, 0, D3DTSS_COLORARG1, &f->ca1);
+        IDirect3DDevice9_GetTextureStageState(d, 0, D3DTSS_COLORARG2, &f->ca2);
+        IDirect3DDevice9_GetTextureStageState(d, 0, D3DTSS_ALPHAARG1, &f->aa1);
+        IDirect3DDevice9_GetTextureStageState(d, 0, D3DTSS_ALPHAARG2, &f->aa2);
+        IDirect3DDevice9_SetTextureStageState(d, 0, D3DTSS_COLOROP, D3DTOP_MODULATE);
+        IDirect3DDevice9_SetTextureStageState(d, 0, D3DTSS_COLORARG1, D3DTA_TEXTURE);
+        IDirect3DDevice9_SetTextureStageState(d, 0, D3DTSS_COLORARG2, D3DTA_DIFFUSE);
+        IDirect3DDevice9_SetTextureStageState(d, 0, D3DTSS_ALPHAOP, D3DTOP_MODULATE);
+        IDirect3DDevice9_SetTextureStageState(d, 0, D3DTSS_ALPHAARG1, D3DTA_TEXTURE);
+        IDirect3DDevice9_SetTextureStageState(d, 0, D3DTSS_ALPHAARG2, D3DTA_DIFFUSE);
+        f->fixed = 1;
+    }
+    if (!s->in_scene && SUCCEEDED(IDirect3DDevice9_BeginScene(d))) s->in_scene = 1;
+    IDirect3DDevice9_SetFVF(d, fvf & ~0x20u);
+}
+static void d7draw_end(DevState *s, StageFix *f)
+{
+    if (!f->fixed) return;
+    IDirect3DDevice9 *d = s->dev;
+    IDirect3DDevice9_SetTextureStageState(d, 0, D3DTSS_COLOROP, f->cop);
+    IDirect3DDevice9_SetTextureStageState(d, 0, D3DTSS_COLORARG1, f->ca1);
+    IDirect3DDevice9_SetTextureStageState(d, 0, D3DTSS_COLORARG2, f->ca2);
+    IDirect3DDevice9_SetTextureStageState(d, 0, D3DTSS_ALPHAOP, f->aop);
+    IDirect3DDevice9_SetTextureStageState(d, 0, D3DTSS_ALPHAARG1, f->aa1);
+    IDirect3DDevice9_SetTextureStageState(d, 0, D3DTSS_ALPHAARG2, f->aa2);
+}
+
+HRESULT WINAPI COMM(d3d7, 25)(void *self, D3DPRIMITIVETYPE t, DWORD fvf, void *v, DWORD n, DWORD flags)   /* DrawPrimitive */
+{
+    SEEN(2, 25);
+    DevState *s = DS(self); NODEV(s);
+    UINT p = prims(t, n);
+    if (!p) return 0;
+    EnterCriticalSection(&g_ras.cs);
+    StageFix f;
+    d7draw_begin(s, t, fvf, n, &f);
+    HRESULT hr = IDirect3DDevice9_DrawPrimitiveUP(s->dev, t, p, v, fvf_stride(fvf));
+    d7draw_end(s, &f);
+    LeaveCriticalSection(&g_ras.cs);
+    return hr;
+}
+HRESULT WINAPI COMM(d3d7, 26)(void *self, D3DPRIMITIVETYPE t, DWORD fvf, void *v, DWORD nv, WORD *idx, DWORD ni, DWORD flags)
+{
+    SEEN(2, 26);
+    DevState *s = DS(self); NODEV(s);
+    UINT p = prims(t, ni);
+    if (!p) return 0;
+    EnterCriticalSection(&g_ras.cs);
+    StageFix f;
+    d7draw_begin(s, t, fvf, nv, &f);
+    HRESULT hr = IDirect3DDevice9_DrawIndexedPrimitiveUP(s->dev, t, 0, nv, p, idx, D3DFMT_INDEX16, v, fvf_stride(fvf));
+    d7draw_end(s, &f);
+    LeaveCriticalSection(&g_ras.cs);
+    return hr;
+}
+
+/* ---------------------------------------------------------------- hook-up */
+void d7compat_screen_added(Ras *r, unsigned long id, Screen *sc)
+{
+    if (id >= MAX_SCREENS) return;
+    D7ScreenState *d = &r->d7[id];
+    memset(d, 0, sizeof *d);
+    d->screen = sc;
+    d->ddraw = sc->ddraw;
+    d->mode3d = 1;
+    r->d7dev[id] = (FakeCom){d3d7_vtbl, &r->st[id]};
+    r->d7_ptrs[id] = d;
+    r->d7_first = r->d7_ptrs;
+    if (!r->d7_last || r->d7_last < r->d7_ptrs + id + 1) r->d7_last = r->d7_ptrs + id + 1;
+    r->d7_end = r->d7_ptrs + MAX_SCREENS;
+}
+
+void d7compat_device(Ras *r, unsigned long id)
+{
+    if (id >= MAX_SCREENS) return;
+    D7ScreenState *d = &r->d7[id];
+    d->device = r->st[id].dev ? &r->d7dev[id] : NULL;
+    d->rtw = r->st[id].bbw; d->rth = r->st[id].bbh;
+}

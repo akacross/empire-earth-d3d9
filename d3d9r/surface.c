@@ -1,0 +1,627 @@
+/* Surfaces.
+ *
+ * SK_MEM surfaces (offscreen, system memory, textures, mip levels) keep their pixels in a DIB
+ * section in the engine's pixel format, so Lock() hands out memory directly and GDI text works.
+ * When one is used on the GPU (as a texture or a blit source) it is uploaded to an A8R8G8B8
+ * texture (DXT1 stays DXT1), with colour-keyed pixels given alpha 0.
+ * SK_BACK wraps the device back buffer; SK_FRONT and SK_ZBUF are placeholders.
+ */
+#include "d9r.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <math.h>
+
+typedef struct { int bpp; uint32_t r, g, b, a; D3DFORMAT d3d; } Fmt;
+/* the DX7 renderer's pixel format table (DDPIXELFORMAT masks), index = GESurfDesc.fmt */
+static const Fmt FMT[12] = {
+    {32, 0x00ff0000, 0x0000ff00, 0x000000ff, 0xff000000, D3DFMT_A8R8G8B8},
+    {32, 0x00ff0000, 0x0000ff00, 0x000000ff, 0,          D3DFMT_X8R8G8B8},
+    {16, 0x0f00, 0x00f0, 0x000f, 0xf000, D3DFMT_A4R4G4B4},
+    {16, 0x7c00, 0x03e0, 0x001f, 0x8000, D3DFMT_A1R5G5B5},
+    {16, 0xf800, 0x07c0, 0x003e, 0x0001, D3DFMT_UNKNOWN},   /* R5G5B5A1: converted */
+    {16, 0x7c00, 0x03e0, 0x001f, 0,      D3DFMT_X1R5G5B5},
+    {16, 0xf800, 0x07c0, 0x003e, 0,      D3DFMT_UNKNOWN},   /* R5G5B5X1: converted */
+    {16, 0xf800, 0x07e0, 0x001f, 0,      D3DFMT_R5G6B5},
+    {4, 0, 0, 0, 0, D3DFMT_DXT1},
+    {32, 0, 0, 0, 0, D3DFMT_D32}, {24, 0, 0, 0, 0, D3DFMT_D24X8}, {16, 0, 0, 0, 0, D3DFMT_D16},
+};
+
+static const Fmt *fmtof(uint32_t f) { return f < 12 ? &FMT[f] : &FMT[1]; }
+
+static inline uint32_t expand(uint32_t px, uint32_t mask)
+{
+    if (!mask) return 255;
+    int shift = __builtin_ctz(mask);
+    uint32_t v = (px & mask) >> shift, max = mask >> shift;
+    return (v * 255 + max / 2) / max;
+}
+static inline uint32_t to_argb(const Fmt *f, uint32_t px)
+{
+    return expand(px, f->a) << 24 | expand(px, f->r) << 16 | expand(px, f->g) << 8 | expand(px, f->b);
+}
+static inline uint32_t squeeze(uint32_t c8, uint32_t mask)
+{
+    if (!mask) return 0;
+    int shift = __builtin_ctz(mask);
+    uint32_t max = mask >> shift;
+    return ((c8 * max + 127) / 255) << shift;
+}
+static inline uint32_t from_argb(const Fmt *f, uint32_t c)
+{
+    return squeeze(c >> 24, f->a) | squeeze((c >> 16) & 255, f->r) | squeeze((c >> 8) & 255, f->g) | squeeze(c & 255, f->b);
+}
+/* 16-bit format -> A8R8G8B8, one table per format, built on first use */
+static const uint32_t *fmt_lut(uint32_t fmt)
+{
+    static uint32_t *tables[12];
+    if (fmt >= 12 || FMT[fmt].bpp != 16) fmt = 7;
+    if (!tables[fmt]) {
+        uint32_t *t = malloc(65536 * 4);
+        for (uint32_t i = 0; i < 65536; i++) t[i] = to_argb(&FMT[fmt], i);
+        tables[fmt] = t;
+    }
+    return tables[fmt];
+}
+
+static inline uint32_t getpx(const uint8_t *row, int x, int bpp)
+{
+    return bpp == 32 ? ((const uint32_t *)row)[x] : ((const uint16_t *)row)[x];
+}
+static inline void putpx(uint8_t *row, int x, int bpp, uint32_t v)
+{
+    if (bpp == 32) ((uint32_t *)row)[x] = v; else ((uint16_t *)row)[x] = (uint16_t)v;
+}
+
+uint32_t fmt_pack(uint32_t fmt, const GEColor *c, float a) { return E.PackColor(fmt, c, a); }
+
+/* format index for a DDPIXELFORMAT (RGB masks or DXT1), -1 if none of ours matches */
+int fmt_from_pf(const uint32_t pf[8])
+{
+    if (pf[1] & 4) return pf[2] == 0x31545844 ? 8 : -1;
+    for (int i = 0; i < 8; i++) {
+        const Fmt *f = &FMT[i];
+        if ((uint32_t)f->bpp == pf[3] && f->r == pf[4] && f->g == pf[5] && f->b == pf[6] &&
+            f->a == ((pf[1] & 1) ? pf[7] : 0)) return i;
+    }
+    return -1;
+}
+
+/* DDPIXELFORMAT for a format index (for the DirectDraw stand-ins in com.c) */
+void fmt_pf(uint32_t fmt, uint32_t pf[8])
+{
+    const Fmt *f = fmtof(fmt);
+    memset(pf, 0, 32);
+    pf[0] = 32;
+    if (fmt == 8) { pf[1] = 4; pf[2] = 0x31545844; return; }            /* DDPF_FOURCC 'DXT1' */
+    if (fmt >= 9) { pf[1] = 0x400; pf[3] = f->bpp; pf[5] = fmt == 11 ? 0xffff : 0xffffff; return; }   /* DDPF_ZBUFFER */
+    pf[1] = 0x40 | (f->a ? 1 : 0);                                        /* DDPF_RGB | ALPHAPIXELS */
+    pf[3] = f->bpp; pf[4] = f->r; pf[5] = f->g; pf[6] = f->b; pf[7] = f->a;
+}
+
+static void sync_cpu(Surf *s);
+static void rt_unlink(Surf *s);
+static void surf_free(Surf *s);
+
+/* ---------------------------------------------------------------- creation */
+static int alloc_cpu(Surf *s)
+{
+    const Fmt *f = fmtof(s->desc.fmt);
+    uint32_t w = s->desc.width ? s->desc.width : 1, h = s->desc.height ? s->desc.height : 1;
+    if (s->desc.fmt == 8) {                       /* DXT1: plain memory, 8 bytes per 4x4 block */
+        s->pitch = ((w + 3) / 4) * 8;
+        s->bits = calloc(1, s->pitch * ((h + 3) / 4));
+        s->bpp = 4;
+        return s->bits != NULL;
+    }
+    if (s->desc.fmt >= 9) { s->bpp = f->bpp; return 1; }   /* depth formats: no CPU copy */
+    struct { BITMAPINFOHEADER h; DWORD masks[3]; } bi = {0};
+    bi.h.biSize = sizeof bi.h;
+    bi.h.biWidth = w;
+    bi.h.biHeight = -(LONG)h;                     /* top-down */
+    bi.h.biPlanes = 1;
+    bi.h.biBitCount = f->bpp;
+    bi.h.biCompression = BI_BITFIELDS;
+    bi.masks[0] = f->r; bi.masks[1] = f->g; bi.masks[2] = f->b;
+    void *bits = NULL;
+    s->dib = CreateDIBSection(NULL, (BITMAPINFO *)&bi, DIB_RGB_COLORS, &bits, NULL, 0);
+    if (!s->dib) {                                /* fall back to plain memory (no GDI) */
+        s->pitch = (w * f->bpp / 8 + 3) & ~3u;
+        s->bits = calloc(1, s->pitch * h);
+    } else {
+        s->bits = bits;
+        s->pitch = (w * f->bpp / 8 + 3) & ~3u;
+    }
+    s->bpp = f->bpp;
+    return s->bits != NULL;
+}
+
+Surf *surf_new(Screen *scr, const GESurfDesc *d, SurfKind kind)
+{
+    Surf *s = calloc(1, sizeof *s);
+    if (!s) return NULL;
+    s->base.vt = srf_vtbl;
+    s->base.refcount = 1;
+    s->desc = *d;
+    s->screen = scr;
+    s->kind = kind;
+    s->dirty = 1;
+    s->dds_obj = (FakeCom){dds7_vtbl, s};
+    s->dds = &s->dds_obj;
+    if (kind == SK_MEM && !alloc_cpu(s)) { free(s); return NULL; }
+    return s;
+}
+
+void surf_release_gpu(Surf *s)
+{
+    if (s->tex) { IDirect3DTexture9_Release(s->tex); s->tex = NULL; }
+    s->dirty = 1;
+}
+
+void surf_destroy(Surf *s);
+static void surf_free(Surf *s)
+{
+    if (s->rt) rt_unlink(s);
+    if (s->attached && s->attached->parent == (s->parent ? s->parent : s)) {
+        Surf *a = s->attached;
+        s->attached = NULL;
+        surf_free(a);                             /* mip levels belong to their chain */
+    }
+    surf_release_gpu(s);
+    if (s->dc) { SelectObject(s->dc, s->dc_old); DeleteDC(s->dc); }
+    if (s->dib) DeleteObject(s->dib);
+    else if (s->bits && s->kind == SK_MEM) free(s->bits);
+    if (s->d3dsurf) IDirect3DSurface9_Release(s->d3dsurf);
+    free(s);
+}
+
+/* ---------------------------------------------------------------- GPU upload */
+static void convert_level(Surf *lv, D3DLOCKED_RECT *lr, int to_dxt)
+{
+    uint32_t w = lv->desc.width ? lv->desc.width : 1, h = lv->desc.height ? lv->desc.height : 1;
+    if (to_dxt) {
+        uint32_t rows = (h + 3) / 4;
+        for (uint32_t y = 0; y < rows; y++)
+            memcpy((uint8_t *)lr->pBits + y * lr->Pitch, lv->bits + y * lv->pitch, lv->pitch);
+        return;
+    }
+    const Fmt *f = fmtof(lv->desc.fmt);
+    Surf *top = lv->parent ? lv->parent : lv;
+    int ck = top->has_ck;
+    uint32_t rgbmask = f->r | f->g | f->b, key = top->ckpacked & rgbmask;
+    if (f->bpp == 32) {                           /* A8R8G8B8 / X8R8G8B8: no per-channel work */
+        uint32_t aor = f->a ? 0 : 0xff000000;
+        for (uint32_t y = 0; y < h; y++) {
+            const uint32_t *src = (const uint32_t *)(lv->bits + y * lv->pitch);
+            uint32_t *dst = (uint32_t *)((uint8_t *)lr->pBits + y * lr->Pitch);
+            if (!ck) {
+                if (!aor) memcpy(dst, src, w * 4);
+                else for (uint32_t x = 0; x < w; x++) dst[x] = src[x] | aor;
+            } else
+                for (uint32_t x = 0; x < w; x++) {
+                    uint32_t px = src[x];
+                    dst[x] = (px & rgbmask) == key ? (px & 0x00ffffff) : (px | aor);
+                }
+        }
+        return;
+    }
+    const uint32_t *lut = fmt_lut(lv->desc.fmt);
+    for (uint32_t y = 0; y < h; y++) {
+        const uint16_t *src = (const uint16_t *)(lv->bits + y * lv->pitch);
+        uint32_t *dst = (uint32_t *)((uint8_t *)lr->pBits + y * lr->Pitch);
+        if (!ck) for (uint32_t x = 0; x < w; x++) dst[x] = lut[src[x]];
+        else for (uint32_t x = 0; x < w; x++) {
+            uint32_t px = src[x], c = lut[px];
+            dst[x] = (px & rgbmask) == key ? (c & 0x00ffffff) : c;
+        }
+    }
+}
+
+IDirect3DTexture9 *surf_texture(Surf *s, IDirect3DDevice9 *dev)
+{
+    Surf *top = s->parent ? s->parent : s;
+    if (top->kind != SK_MEM || !top->bits || !dev) return NULL;
+    if (top->gpu_valid) {
+        if (!top->has_ck) return top->rt;        /* GPU copy has no colour-key alpha: only usable unkeyed */
+        sync_cpu(top);
+    }
+    if (top->tex && !top->dirty) return top->tex;
+    int levels = 1;
+    for (Surf *l = top->attached; l && l->parent == top; l = l->attached) levels++;
+    int dxt = top->desc.fmt == 8;
+    uint32_t w = top->desc.width ? top->desc.width : 1, h = top->desc.height ? top->desc.height : 1;
+    if (!top->tex) {
+        HRESULT hr = IDirect3DDevice9_CreateTexture(dev, w, h, levels, 0, dxt ? D3DFMT_DXT1 : D3DFMT_A8R8G8B8,
+                                                    D3DPOOL_MANAGED, &top->tex, NULL);
+        if (FAILED(hr)) {
+            d9log("CreateTexture %ux%u levels %d fmt %u failed %08lx", w, h, levels, top->desc.fmt, hr);
+            top->tex = NULL;
+            return NULL;
+        }
+    }
+    LONGLONG t0 = prof_now();
+    uint32_t px = 0;
+    Surf *lv = top;
+    for (int i = 0; i < levels && lv; i++, lv = lv->attached) {
+        px += lv->desc.width * lv->desc.height;
+        D3DLOCKED_RECT lr;
+        if (SUCCEEDED(IDirect3DTexture9_LockRect(top->tex, i, &lr, NULL, 0))) {
+            convert_level(lv, &lr, dxt);
+            IDirect3DTexture9_UnlockRect(top->tex, i);
+        }
+    }
+    top->dirty = 0;
+    prof_add(P_UPLOAD, t0, px);
+    if (top->desc.width * top->desc.height >= 512 * 512) {
+        top->big_uploads++;
+        if (top->big_uploads == 30) d9log("surface %p %ux%u type %u fmt %u ck %d re-uploaded 30 times", (void *)top,
+                                          top->desc.width, top->desc.height, top->desc.type, top->desc.fmt, top->has_ck);
+    }
+    return top->tex;
+}
+
+/* after a CPU-side change: the CPU copy is now the current one (pull a pending GPU copy in first) */
+static void mark_dirty(Surf *s) { if (s->gpu_valid) sync_cpu(s); (s->parent ? s->parent : s)->dirty = 1; }
+
+/* ---------------------------------------------------------------- CPU blits */
+typedef struct { uint8_t *bits; uint32_t pitch; const Fmt *f; uint32_t w, h; } View;
+
+/* ---------------------------------------------------------------- GPU-side copies from the back buffer
+ * Back buffer -> memory surface copies (the cursor save-under, every frame) are done with StretchRect into
+ * a render-target texture instead of a read-back, which would stall on the GPU. The pixels are only
+ * brought back to the CPU copy if something reads them there. */
+static Surf *g_rt_list;
+
+static DevState *dev_of_back(Surf *back)
+{
+    for (int i = 0; i < MAX_SCREENS; i++) if (g_ras.st[i].back == back && g_ras.st[i].dev) return &g_ras.st[i];
+    return NULL;
+}
+
+static void sync_cpu(Surf *s)
+{
+    if (!s->gpu_valid) return;
+    s->gpu_valid = 0;
+    DevState *ds = NULL;
+    for (int i = 0; i < MAX_SCREENS; i++) if (g_ras.st[i].dev) ds = &g_ras.st[i];
+    if (!ds || !s->rt || !s->bits) return;
+    LONGLONG t0 = prof_now();
+    IDirect3DSurface9 *rs = NULL, *sys = NULL;
+    uint32_t w = s->desc.width, h = s->desc.height;
+    IDirect3DTexture9_GetSurfaceLevel(s->rt, 0, &rs);
+    if (rs && SUCCEEDED(IDirect3DDevice9_CreateOffscreenPlainSurface(ds->dev, w, h, D3DFMT_X8R8G8B8, D3DPOOL_SYSTEMMEM, &sys, NULL)) &&
+        SUCCEEDED(IDirect3DDevice9_GetRenderTargetData(ds->dev, rs, sys))) {
+        D3DLOCKED_RECT lr;
+        if (SUCCEEDED(IDirect3DSurface9_LockRect(sys, &lr, NULL, D3DLOCK_READONLY))) {
+            const Fmt *f = fmtof(s->desc.fmt);
+            for (uint32_t y = 0; y < h; y++) {
+                const uint32_t *src = (const uint32_t *)((uint8_t *)lr.pBits + y * lr.Pitch);
+                uint8_t *dst = s->bits + y * s->pitch;
+                if (f->bpp == 32) memcpy(dst, src, w * 4);
+                else for (uint32_t x = 0; x < w; x++) putpx(dst, x, 16, from_argb(f, src[x] | 0xff000000));
+            }
+            IDirect3DSurface9_UnlockRect(sys);
+        }
+    }
+    if (sys) IDirect3DSurface9_Release(sys);
+    if (rs) IDirect3DSurface9_Release(rs);
+    s->dirty = 1;
+    prof_add(P_CPUBLIT, t0, w * h);
+}
+
+static long gpu_save(Surf *back, const RECT *sr, Surf *dst, const RECT *dr)
+{
+    DevState *ds = dev_of_back(back);
+    if (!ds || !back->d3dsurf || dst->parent || dst->attached || dst->desc.fmt >= 8) return GE_FAIL;
+    LONG w = dr->right - dr->left, h = dr->bottom - dr->top;
+    uint32_t dw = dst->desc.width, dh = dst->desc.height;
+    if (w <= 0 || h <= 0 || dr->left < 0 || dr->top < 0 || dr->right > (LONG)dw || dr->bottom > (LONG)dh) return GE_FAIL;
+    if (sr->right - sr->left != w || sr->bottom - sr->top != h) return GE_FAIL;
+    if (sr->left < 0 || sr->top < 0 || sr->right > (LONG)ds->bbw || sr->bottom > (LONG)ds->bbh) return GE_FAIL;
+    int full = w == (LONG)dw && h == (LONG)dh;
+    if (!dst->rt) {
+        if (FAILED(IDirect3DDevice9_CreateTexture(ds->dev, dw, dh, 1, D3DUSAGE_RENDERTARGET, D3DFMT_X8R8G8B8, D3DPOOL_DEFAULT,
+                                                  &dst->rt, NULL))) { dst->rt = NULL; return GE_FAIL; }
+        dst->rt_next = g_rt_list; g_rt_list = dst;
+    }
+    LONGLONG t0 = prof_now();
+    IDirect3DSurface9 *rs = NULL;
+    IDirect3DTexture9_GetSurfaceLevel(dst->rt, 0, &rs);
+    if (rs && !full && !dst->gpu_valid) {        /* partial copy: the GPU copy must start from the CPU contents */
+        IDirect3DSurface9 *sys = NULL;
+        if (FAILED(IDirect3DDevice9_CreateOffscreenPlainSurface(ds->dev, dw, dh, D3DFMT_X8R8G8B8, D3DPOOL_SYSTEMMEM, &sys, NULL))) {
+            IDirect3DSurface9_Release(rs); return GE_FAIL;
+        }
+        D3DLOCKED_RECT lr;
+        if (SUCCEEDED(IDirect3DSurface9_LockRect(sys, &lr, NULL, 0))) {
+            const Fmt *f = fmtof(dst->desc.fmt);
+            for (uint32_t y = 0; y < dh; y++) {
+                uint32_t *o = (uint32_t *)((uint8_t *)lr.pBits + y * lr.Pitch);
+                const uint8_t *row = dst->bits + y * dst->pitch;
+                for (uint32_t x = 0; x < dw; x++) o[x] = to_argb(f, getpx(row, x, f->bpp)) | 0xff000000;
+            }
+            IDirect3DSurface9_UnlockRect(sys);
+        }
+        IDirect3DDevice9_UpdateSurface(ds->dev, sys, NULL, rs, NULL);
+        IDirect3DSurface9_Release(sys);
+    }
+    HRESULT hr = rs ? IDirect3DDevice9_StretchRect(ds->dev, back->d3dsurf, sr, rs, full ? NULL : dr, D3DTEXF_NONE) : E_FAIL;
+    if (rs) IDirect3DSurface9_Release(rs);
+    prof_add(P_GPUBLIT, t0, w * h);
+    if (FAILED(hr)) return GE_FAIL;
+    dst->gpu_valid = 1;
+    return GE_OK;
+}
+
+static void rt_unlink(Surf *s)
+{
+    for (Surf **p = &g_rt_list; *p; p = &(*p)->rt_next)
+        if (*p == s) { *p = s->rt_next; break; }
+    if (s->rt) { IDirect3DTexture9_Release(s->rt); s->rt = NULL; }
+    s->gpu_valid = 0;
+}
+
+void surf_drop_rts(void)
+{
+    while (g_rt_list) {
+        Surf *s = g_rt_list;
+        g_rt_list = s->rt_next;
+        if (s->rt) { IDirect3DTexture9_Release(s->rt); s->rt = NULL; }
+        s->gpu_valid = 0;
+    }
+}
+
+static int view_of(Surf *s, View *v, D3DLOCKED_RECT *lr, int write)
+{
+    sync_cpu(s);
+    if (s->kind == SK_MEM && s->bits && s->desc.fmt < 8) {
+        v->bits = s->bits; v->pitch = s->pitch; v->f = fmtof(s->desc.fmt);
+        v->w = s->desc.width; v->h = s->desc.height;
+        return 1;
+    }
+    if (s->kind == SK_BACK && s->d3dsurf) {
+        if (FAILED(IDirect3DSurface9_LockRect(s->d3dsurf, lr, NULL, write ? 0 : D3DLOCK_READONLY))) return 0;
+        v->bits = lr->pBits; v->pitch = lr->Pitch; v->f = &FMT[1];
+        v->w = s->desc.width; v->h = s->desc.height;
+        return 2;                                  /* caller must unlock */
+    }
+    return 0;
+}
+
+static void clip_rect(RECT *r, uint32_t w, uint32_t h)
+{
+    if (r->left < 0) r->left = 0;
+    if (r->top < 0) r->top = 0;
+    if (r->right > (LONG)w) r->right = w;
+    if (r->bottom > (LONG)h) r->bottom = h;
+}
+
+static long cpu_blit_(Surf *src, const RECT *sr, Surf *dst, const RECT *dr, int use_ck);
+static long cpu_blit(Surf *src, const RECT *sr, Surf *dst, const RECT *dr, int use_ck)
+{
+    LONGLONG t0 = prof_now();
+    long rv = cpu_blit_(src, sr, dst, dr, use_ck);
+    prof_add(P_CPUBLIT, t0, (uint32_t)((dr->right - dr->left) * (dr->bottom - dr->top)));
+    if ((src->kind == SK_BACK || dst->kind == SK_BACK)) {
+        static int n;
+        if (n++ < 5) d9log("cpu_blit involving the back buffer: %p(kind %d) -> %p(kind %d) %ldx%ld", (void *)src, src->kind,
+                           (void *)dst, dst->kind, dr->right - dr->left, dr->bottom - dr->top);
+    }
+    return rv;
+}
+static long cpu_blit_(Surf *src, const RECT *sr, Surf *dst, const RECT *dr, int use_ck)
+{
+    View sv, dv; D3DLOCKED_RECT sl, dl;
+    int sk = view_of(src, &sv, &sl, 0);
+    if (!sk) return GE_FAIL;
+    int dk = view_of(dst, &dv, &dl, 1);
+    if (!dk) { if (sk == 2) IDirect3DSurface9_UnlockRect(src->d3dsurf); return GE_FAIL; }
+    RECT s = *sr, d = *dr;
+    LONG sw = s.right - s.left, sh = s.bottom - s.top, dw = d.right - d.left, dh = d.bottom - d.top;
+    uint32_t rgbmask = sv.f->r | sv.f->g | sv.f->b;
+    uint32_t key = src->ckpacked & rgbmask;
+    use_ck = use_ck && src->has_ck;
+    if (sw > 0 && sh > 0 && dw > 0 && dh > 0) {
+        int same = sv.f == dv.f && sw == dw && sh == dh;
+        for (LONG y = 0; y < dh; y++) {
+            LONG dy = d.top + y, sy = s.top + (same ? y : y * sh / dh);
+            if (dy < 0 || dy >= (LONG)dv.h || sy < 0 || sy >= (LONG)sv.h) continue;
+            uint8_t *drow = dv.bits + dy * dv.pitch;
+            const uint8_t *srow = sv.bits + sy * sv.pitch;
+            if (same && !use_ck) {
+                LONG x0 = d.left, n = dw, sx0 = s.left;
+                if (x0 < 0) { sx0 -= x0; n += x0; x0 = 0; }
+                if (x0 + n > (LONG)dv.w) n = dv.w - x0;
+                if (n > 0) memcpy(drow + x0 * dv.f->bpp / 8, srow + sx0 * sv.f->bpp / 8, n * dv.f->bpp / 8);
+                continue;
+            }
+            for (LONG x = 0; x < dw; x++) {
+                LONG dx = d.left + x, sx = s.left + (same ? x : x * sw / dw);
+                if (dx < 0 || dx >= (LONG)dv.w || sx < 0 || sx >= (LONG)sv.w) continue;
+                uint32_t px = getpx(srow, sx, sv.f->bpp);
+                if (use_ck && (px & rgbmask) == key) continue;
+                putpx(drow, dx, dv.f->bpp, sv.f == dv.f ? px : from_argb(dv.f, to_argb(sv.f, px) | (dv.f->a ? 0 : 0)));
+            }
+        }
+    }
+    if (sk == 2) IDirect3DSurface9_UnlockRect(src->d3dsurf);
+    if (dk == 2) IDirect3DSurface9_UnlockRect(dst->d3dsurf);
+    mark_dirty(dst);
+    return GE_OK;
+}
+
+static RECT ge2rect(const GERect *g)
+{
+    RECT r = { lroundf(g->left), lroundf(g->top), lroundf(g->right), lroundf(g->bottom) };
+    return r;
+}
+
+/* GPU blit onto the back buffer: implemented in ras.c */
+long ras_blit_to_back(Surf *src, const RECT *sr, Surf *dst, const RECT *dr, int use_ck, int linear);
+long ras_fill_back(Surf *dst, const RECT *r, uint32_t argb);
+
+static long fill_(Surf *s, const RECT *r0, const GEColor *c, float a);
+static long fill(Surf *s, const RECT *r0, const GEColor *c, float a)
+{
+    LONGLONG t0 = prof_now();
+    long rv = fill_(s, r0, c, a);
+    prof_add(P_FILL, t0, r0 ? (uint32_t)((r0->right - r0->left) * (r0->bottom - r0->top)) : s->desc.width * s->desc.height);
+    return rv;
+}
+static long fill_(Surf *s, const RECT *r0, const GEColor *c, float a)
+{
+    if (s->kind == SK_BACK) {
+        uint32_t argb = (uint32_t)lroundf(a * 255) << 24 | (uint32_t)lroundf(c->r * 255) << 16 |
+                        (uint32_t)lroundf(c->g * 255) << 8 | (uint32_t)lroundf(c->b * 255);
+        return ras_fill_back(s, r0, argb);
+    }
+    View v; D3DLOCKED_RECT lr;
+    if (!view_of(s, &v, &lr, 1)) return GE_FAIL;
+    RECT r = r0 ? *r0 : (RECT){0, 0, (LONG)v.w, (LONG)v.h};
+    clip_rect(&r, v.w, v.h);
+    uint32_t px = fmt_pack(s->desc.fmt, c, a);
+    for (LONG y = r.top; y < r.bottom; y++)
+        for (LONG x = r.left; x < r.right; x++) putpx(v.bits + y * v.pitch, x, v.f->bpp, px);
+    mark_dirty(s);
+    return GE_OK;
+}
+
+/* ---------------------------------------------------------------- vtable slots */
+#define S ((Surf *)self)
+
+void *TC SLOT(srf, 0)(void *self, unsigned int flags)   /* scalar deleting destructor */
+{
+    if (flags & 1) surf_free(S);
+    return self;
+}
+long TC SLOT(srf, 1)(void *self, void *other) { (void)self; (void)other; return GE_OK; }
+long TC SLOT(srf, 2)(void *self, GERect *r, GEColor *c, float a) { RECT rr = ge2rect(r); return fill(S, &rr, c, a); }
+long TC SLOT(srf, 3)(void *self, GEColor *c, float a) { return fill(S, NULL, c, a); }
+
+long TC SLOT(srf, 4)(void *self, Surf *dst, GERect *sr, GERect *dr, unsigned char ck)
+{
+    RECT s = ge2rect(sr), d = ge2rect(dr);
+    if (!dst) return GE_FAIL;
+    if (dst->kind == SK_BACK && S->kind == SK_MEM) return ras_blit_to_back(S, &s, dst, &d, ck, 0);
+    if (S->kind == SK_BACK && dst->kind == SK_MEM && !dst->locked && !dst->textlocked && gpu_save(S, &s, dst, &d) == GE_OK)
+        return GE_OK;
+    return cpu_blit(S, &s, dst, &d, ck);
+}
+long TC SLOT(srf, 5)(void *self, Surf *dst, GERect *sr, GERect *dr)
+{
+    RECT s = ge2rect(sr), d = ge2rect(dr);
+    if (!dst) return GE_FAIL;
+    if (dst->kind == SK_BACK && S->kind == SK_MEM) return ras_blit_to_back(S, &s, dst, &d, 0, 1);
+    if (S->kind == SK_BACK && dst->kind == SK_MEM && !dst->locked && !dst->textlocked && gpu_save(S, &s, dst, &d) == GE_OK)
+        return GE_OK;
+    return cpu_blit(S, &s, dst, &d, 0);
+}
+long TC SLOT(srf, 6)(void *self, unsigned long i) { (void)self; (void)i; return GE_OK; }
+long TC SLOT(srf, 7)(void *self, unsigned char wait) { (void)self; (void)wait; return GE_OK; }  /* Flip: ShowScene presents */
+unsigned long TC SLOT(srf, 8)(void *self) { return S->pitch * S->desc.height; }
+void *TC SLOT(srf, 9)(void *self, unsigned long i) { return i == 0 ? S->attached : NULL; }
+unsigned long TC SLOT(srf, 10)(void *self) { return S->attached ? 1 : 0; }
+unsigned long TC SLOT(srf, 11)(void *self) { return S->pitch; }
+unsigned long TC SLOT(srf, 12)(void *self) { return S->desc.height; }
+unsigned char TC SLOT(srf, 13)(void *self) { return S->desc.renderable3d; }
+unsigned char TC SLOT(srf, 14)(void *self) { return (unsigned char)S->textlocked; }
+unsigned char TC SLOT(srf, 15)(void *self) { return S->desc.colorkey; }
+void *TC SLOT(srf, 16)(void *self) { return S->locked ? S->bits : NULL; }
+void *TC SLOT(srf, 17)(void *self) { return S->screen; }
+unsigned long TC SLOT(srf, 18)(void *self) { return S->desc.fmt; }
+unsigned long TC SLOT(srf, 19)(void *self) { return S->desc.depth; }
+unsigned long TC SLOT(srf, 20)(void *self) { return S->desc.dynamic; }
+void *TC SLOT(srf, 21)(void *self) { return &S->desc; }
+HDC TC SLOT(srf, 22)(void *self) { return S->kind == SK_BACK ? S->backdc : S->dc; }
+void *TC SLOT(srf, 23)(void *self) { return &S->ck; }
+unsigned long TC SLOT(srf, 24)(void *self) { return S->desc.type; }
+unsigned long TC SLOT(srf, 25)(void *self) { return S->desc.width; }
+
+long TC SLOT(srf, 26)(void *self)                         /* Lock */
+{
+    if (S->kind == SK_BACK) {
+        D3DLOCKED_RECT lr;
+        LONGLONG t0 = prof_now();
+        HRESULT hr = IDirect3DSurface9_LockRect(S->d3dsurf, &lr, NULL, 0);
+        prof_add(P_LOCKBACK, t0, 1);
+        if (FAILED(hr)) return GE_FAIL;
+        S->bits = lr.pBits; S->pitch = lr.Pitch;
+        S->mem = S->bits;
+        S->locked = 1;
+        return GE_OK;
+    }
+    if (!S->bits) return GE_FAIL;
+    sync_cpu(S);
+    S->mem = S->bits;
+    S->locked = 1;
+    return GE_OK;
+}
+long TC SLOT(srf, 27)(void *self) { (void)self; return GE_OK; }
+void TC SLOT(srf, 28)(void *self, GEColor *c)             /* SetTransparencyColor */
+{
+    S->ck = *c;
+    S->ckpacked = fmt_pack(S->desc.fmt, c, 1.0f);
+    S->has_ck = 1;
+    mark_dirty(S);
+}
+long TC SLOT(srf, 29)(void *self)                         /* TextLock */
+{
+    if (S->textlocked) return GE_BADSTATE;
+    if (S->kind == SK_BACK) {
+        LONGLONG t0 = prof_now();
+        HRESULT hr = IDirect3DSurface9_GetDC(S->d3dsurf, &S->backdc);
+        prof_add(P_DCBACK, t0, 1);
+        if (FAILED(hr)) return GE_FAIL;
+    } else {
+        if (!S->dib) return GE_FAIL;
+        sync_cpu(S);
+        if (!S->dc) { S->dc = CreateCompatibleDC(NULL); S->dc_old = SelectObject(S->dc, S->dib); }
+    }
+    S->textlocked = 1;
+    return GE_OK;
+}
+long TC SLOT(srf, 30)(void *self)                         /* TextUnlock */
+{
+    if (!S->textlocked) return GE_BADSTATE;
+    if (S->kind == SK_BACK) {
+        LONGLONG t0 = prof_now();
+        IDirect3DSurface9_ReleaseDC(S->d3dsurf, S->backdc); S->backdc = NULL;
+        prof_add(P_DCBACK, t0, 0);
+    }
+    else { GdiFlush(); mark_dirty(S); }
+    S->textlocked = 0;
+    return GE_OK;
+}
+long TC SLOT(srf, 31)(void *self)                         /* Unlock */
+{
+    if (!S->locked) return GE_OK;
+    S->locked = 0;
+    S->mem = NULL;
+    if (S->kind == SK_BACK) { IDirect3DSurface9_UnlockRect(S->d3dsurf); S->bits = NULL; }
+    else mark_dirty(S);
+    return GE_OK;
+}
+
+void surf_destroy(Surf *s) { surf_free(s); }
+
+/* for the DirectDraw stand-ins: plain copies and fills */
+long surf_copy(Surf *src, const RECT *sr, Surf *dst, const RECT *dr, int use_ck)
+{
+    if (dst->kind == SK_BACK && src->kind == SK_MEM) return ras_blit_to_back(src, sr, dst, dr, use_ck, 0);
+    if (src->kind == SK_BACK && dst->kind == SK_MEM && !dst->locked && !dst->textlocked && gpu_save(src, sr, dst, dr) == GE_OK)
+        return GE_OK;
+    return cpu_blit(src, sr, dst, dr, use_ck);
+}
+
+long surf_fill_packed(Surf *s, const RECT *r0, uint32_t px)
+{
+    View v; D3DLOCKED_RECT lr;
+    int k = view_of(s, &v, &lr, 1);
+    if (!k) return GE_FAIL;
+    RECT r = r0 ? *r0 : (RECT){0, 0, (LONG)v.w, (LONG)v.h};
+    clip_rect(&r, v.w, v.h);
+    for (LONG y = r.top; y < r.bottom; y++)
+        for (LONG x = r.left; x < r.right; x++) putpx(v.bits + y * v.pitch, x, v.f->bpp, px);
+    if (k == 2) IDirect3DSurface9_UnlockRect(s->d3dsurf);
+    mark_dirty(s);
+    return GE_OK;
+}

@@ -1,0 +1,1023 @@
+/* The rasterizer: device, frame loop, render states, 2D drawing. Transcribed from the DX7
+ * renderer's behaviour (see analysis/layouts.md) onto D3D9. 3D world drawing is left to the
+ * generated defaults (they log and return success). */
+#include "d9r.h"
+#include <stdlib.h>
+#include <math.h>
+
+#define R ((Ras *)self)
+#define VT(obj) (*(void ***)(obj))
+typedef void (TC *set2_t)(void *, unsigned long, unsigned long);
+
+Screen *screen_new(Ras *r, UINT adapter);
+
+static void surf_unref(Surf *s)
+{
+    if (s && --s->base.refcount <= 0) ((void *(TC *)(void *, unsigned))VT(s)[0])(s, 1);
+}
+
+static void xpose(D3DMATRIX *out, const float *m)
+{
+    for (int i = 0; i < 4; i++)
+        for (int j = 0; j < 4; j++) out->m[i][j] = m[j * 4 + i];
+}
+static const D3DMATRIX IDENT = {{{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}}};
+
+/* ---------------------------------------------------------------- 2D / 3D transform sets */
+static void set2d(Ras *r, unsigned long id)
+{
+    DevState *s = dst(r, id);
+    if (!s->dev) return;
+    d7_rs(s, 136, TRUE);                          /* CLIPPING */
+    if (s->mode2d) return;
+    D3DMATRIX p = IDENT;
+    p._11 = 2.0f / (float)(s->bbw ? s->bbw : 1);
+    p._22 = -2.0f / (float)(s->bbh ? s->bbh : 1);
+    p._41 = -1.0f; p._42 = 1.0f;
+    IDirect3DDevice9_SetTransform(s->dev, D3DTS_WORLD, &IDENT);
+    IDirect3DDevice9_SetTransform(s->dev, D3DTS_VIEW, &IDENT);
+    IDirect3DDevice9_SetTransform(s->dev, D3DTS_PROJECTION, &p);
+    s->mode2d = 1; s->mode3d = 0;
+}
+
+static void set3d(Ras *r, unsigned long id)
+{
+    DevState *s = dst(r, id);
+    GEScreenRecord *rc = rec(r, id);
+    if (!s->dev) return;
+    GEXform m = {{1, 0, 0, 0, 0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 1}}, out = {{0}};
+    E.Xform_Apply(&m, rc->viewport + 0xf0, &out);
+    D3DMATRIX v, p;
+    xpose(&v, out.m);
+    xpose(&p, (const float *)(rc->viewport + (rc->projection_mode == 1 ? 0x1f0 : 0x1b0)));
+    IDirect3DDevice9_SetTransform(s->dev, D3DTS_VIEW, &v);
+    IDirect3DDevice9_SetTransform(s->dev, D3DTS_PROJECTION, &p);
+    s->mode2d = 0; s->mode3d = 1;
+}
+
+/* ---------------------------------------------------------------- rasterizer setup */
+long TC SLOT(ras, 70)(void *self)                         /* ActivateRasterizer */
+{
+    *E.Ras_sActive = self;
+    if (!R->d3d) R->d3d = Direct3DCreate9(D3D_SDK_VERSION);
+    if (!R->d3d) { d9log("Direct3DCreate9 failed"); return GE_FAIL; }
+    UINT n = IDirect3D9_GetAdapterCount(R->d3d);
+    d9log("ActivateRasterizer: %u adapter(s)", n);
+    for (UINT a = 0; a < n && a < MAX_SCREENS; a++) {
+        Screen *sc = screen_new(R, a);
+        if (!sc) continue;
+        if (((unsigned char (TC *)(void *, void *))VT(self)[78])(self, sc))
+            ((long (TC *)(void *, void *))VT(self)[3])(self, sc);
+        else
+            ((void *(TC *)(void *, unsigned))VT(sc)[19])(sc, 1);
+    }
+    return GE_OK;
+}
+
+unsigned char TC SLOT(ras, 78)(void *self, Screen *sc) { (void)self; return sc && sc->nmodes > 0; }
+
+long TC SLOT(ras, 3)(void *self, Screen *sc)              /* AddValidScreen */
+{
+    long rv = E.Ras_AddValidScreen(self, sc);
+    if (rv == 0) d7compat_screen_added(R, (unsigned long)(R->base.screens.last - R->base.screens.first) - 1, sc);
+    d9log("AddValidScreen(%p adapter %u) -> %ld, screens now %u", (void *)sc, sc->adapter, rv,
+          (unsigned)(R->base.screens.last - R->base.screens.first));
+    return rv;
+}
+
+long TC SLOT(ras, 12)(void *self)                         /* Deactivate */
+{
+    unsigned n = (unsigned)(R->base.screens.last - R->base.screens.first);
+    for (unsigned i = 0; i < n && i < MAX_SCREENS; i++) {
+        DevState *s = &R->st[i];
+        GEScreenRecord *rc = rec(R, i);
+        if (s->dev) {
+            ((void (TC *)(void *, void *, unsigned long))VT(self)[61])(self, NULL, i);
+            if (rc->render_target) { surf_unref(rc->render_target); rc->render_target = NULL; }
+            if (s->back && s->back->d3dsurf) { IDirect3DSurface9_Release(s->back->d3dsurf); s->back->d3dsurf = NULL; }
+            if (s->null_tex) IDirect3DTexture9_Release(s->null_tex);
+            if (s->txt_tex) IDirect3DTexture9_Release(s->txt_tex);
+            surf_drop_rts();
+            IDirect3DDevice9_Release(s->dev);
+            d9log("device %u released", i);
+        }
+        if (rc->screen) ((void *(TC *)(void *, unsigned))VT(rc->screen)[19])(rc->screen, 1);
+        memset(s, 0, sizeof *s);
+        memset(&R->d7[i], 0, sizeof R->d7[i]);
+        R->d7_ptrs[i] = NULL;
+    }
+    R->d7_last = R->d7_first;
+    return E.Ras_Deactivate(self);
+}
+
+void *TC SLOT(ras, 69)(void *self, unsigned flags) { (void)flags; return self; }   /* static object */
+
+static void fill_pp(D3DPRESENT_PARAMETERS *pp, DevState *s, int zbuf, int vsync)
+{
+    memset(pp, 0, sizeof *pp);
+    pp->BackBufferWidth = s->bbw;
+    pp->BackBufferHeight = s->bbh;
+    pp->BackBufferFormat = D3DFMT_X8R8G8B8;
+    pp->BackBufferCount = 1;
+    pp->SwapEffect = D3DSWAPEFFECT_COPY;          /* the engine expects back buffer contents to persist */
+    pp->hDeviceWindow = s->hwnd;
+    pp->Windowed = TRUE;
+    pp->EnableAutoDepthStencil = zbuf;
+    pp->AutoDepthStencilFormat = D3DFMT_D24S8;
+    pp->Flags = D3DPRESENTFLAG_LOCKABLE_BACKBUFFER;
+    pp->PresentationInterval = vsync ? D3DPRESENT_INTERVAL_ONE : D3DPRESENT_INTERVAL_IMMEDIATE;
+}
+
+static GESurfDesc mkdesc(uint32_t type, uint32_t fmt, uint32_t w, uint32_t h, uint32_t depth)
+{
+    GESurfDesc d = {0};
+    d.type = type; d.fmt = fmt; d.width = w; d.height = h; d.depth = depth; d.renderable3d = 1;
+    return d;
+}
+
+/* ActivateScreen(id, texmgr, window, backbuffers, zbuffer, zfmt) */
+long TC SLOT(ras, 0)(void *self, unsigned long id, void *texmgr, GEWindow *win, unsigned long bbcount,
+                     unsigned char zbuf, unsigned long zfmt)
+{
+    GEScreenRecord *rc = rec(R, id);
+    DevState *s = dst(R, id);
+    Screen *sc = rc->screen;
+    if (!sc || !win) return GE_FAIL;
+    const GEVideoMode *mode = &sc->modes[sc->cur];
+    s->hwnd = win->hwnd;
+    if (sc->fullscreen) { s->bbw = mode->width; s->bbh = mode->height; }
+    else { s->bbw = win->width; s->bbh = win->height; }
+    d9log("ActivateScreen id %lu: hwnd %p %ux%u (%s, mode %ux%u), bb %lu, z %d fmt %lu", id, win->hwnd,
+          s->bbw, s->bbh, sc->fullscreen ? "fullscreen" : "windowed", mode->width, mode->height, bbcount, zbuf, zfmt);
+    if (sc->fullscreen) {                         /* borderless window covering the mode size at 0,0 */
+        SetWindowPos(s->hwnd, HWND_TOP, 0, 0, s->bbw, s->bbh, SWP_NOACTIVATE | SWP_FRAMECHANGED);
+    }
+    D3DPRESENT_PARAMETERS pp;
+    fill_pp(&pp, s, zbuf, rc->wait_vsync);
+    HRESULT hr = IDirect3D9_CreateDevice(R->d3d, sc->adapter, D3DDEVTYPE_HAL, s->hwnd,
+                                         D3DCREATE_HARDWARE_VERTEXPROCESSING | D3DCREATE_FPU_PRESERVE | D3DCREATE_MULTITHREADED,
+                                         &pp, &s->dev);
+    if (FAILED(hr))
+        hr = IDirect3D9_CreateDevice(R->d3d, sc->adapter, D3DDEVTYPE_HAL, s->hwnd,
+                                     D3DCREATE_SOFTWARE_VERTEXPROCESSING | D3DCREATE_FPU_PRESERVE | D3DCREATE_MULTITHREADED,
+                                     &pp, &s->dev);
+    if (FAILED(hr)) { d9log("CreateDevice failed %08lx", hr); s->dev = NULL; return GE_FAIL; }
+    d9log("device %p created", (void *)s->dev);
+    d7compat_device(R, id);
+
+    Surf *front = surf_new(sc, &(GESurfDesc){0}, SK_FRONT);
+    GESurfDesc bd = mkdesc(sc->fullscreen && bbcount ? 7 : 1, 1, s->bbw, s->bbh, 32);
+    Surf *back = surf_new(sc, &bd, SK_BACK);
+    front->desc = mkdesc(sc->fullscreen && bbcount ? 2 : 0, 1, s->bbw, s->bbh, 32);
+    front->desc.backbuffers = bbcount;
+    IDirect3DDevice9_GetBackBuffer(s->dev, 0, 0, D3DBACKBUFFER_TYPE_MONO, &back->d3dsurf);
+    if (sc->fullscreen && bbcount) {
+        front->attached = back;
+        front->att_first = &front->attached; front->att_last = front->att_end = front->att_first + 1;
+    }
+    if (zbuf) {
+        GESurfDesc zd = mkdesc(3, zfmt == 9 ? 9 : 11, s->bbw, s->bbh, zfmt == 9 ? 32 : 16);
+        s->zbuf = surf_new(sc, &zd, SK_ZBUF);
+    }
+    s->front = front; s->back = back;
+    d7_reset_cache(s);
+    s->mode2d = s->mode3d = 0;
+
+    sc->base.texture_manager = texmgr;
+    if (texmgr) ((void **)texmgr)[0x14 / 4] = sc;
+    rc->primary = front;
+    rc->secondary = back;
+    rc->render_target = NULL;
+    rc->current_texture = NULL;
+    rc->window = win;
+    rc->screen_activated = 1;
+    ((void (TC *)(void *, void *, unsigned long))VT(self)[77])(self, back, id);
+    back->base.refcount++;
+
+    /* fixed state D3D7 had by default or that DX7 set at device creation */
+    IDirect3DDevice9_SetRenderState(s->dev, D3DRS_LIGHTING, FALSE);
+    IDirect3DDevice9_SetFVF(s->dev, VTX_FVF);
+
+    uint32_t *st = &rc->alpha_testing;
+    for (uint32_t *p = st; p <= &rc->zcompare; p++) *p = 0xfffffff0;
+    *(uint32_t *)&rc->alpha_ref = 0x4f800000;     /* 2^32: forces the first SetAlphaTestingRefValue */
+    R->base.culling = 0xfffffff0;
+    void **vt = VT(self);
+    ((set2_t)vt[37])(self, 0, id);
+    ((set2_t)vt[38])(self, 0, id);
+    ((void (TC *)(void *, float, unsigned long))vt[39])(self, 0.0f, id);
+    ((set2_t)vt[42])(self, 0, id);
+    ((void (TC *)(void *, unsigned long, unsigned long, unsigned long))vt[43])(self, 1, 0, id);
+    ((set2_t)vt[44])(self, 0, id);
+    ((void (TC *)(void *, unsigned long))vt[45])(self, 0);
+    ((set2_t)vt[49])(self, 0, id);
+    ((set2_t)vt[50])(self, 0, id);
+    ((set2_t)vt[51])(self, 0, id);
+    ((set2_t)vt[56])(self, 0, id);
+    ((set2_t)vt[57])(self, 1, id);
+    ((set2_t)vt[58])(self, 1, id);
+    ((set2_t)vt[59])(self, 1, id);
+    ((set2_t)vt[60])(self, 0, id);
+    ((set2_t)vt[64])(self, 0, id);
+    ((set2_t)vt[65])(self, 0, id);
+    set3d(R, id);
+    return GE_OK;
+}
+
+long TC SLOT(ras, 71)(void *self, unsigned long id, void *a, void *b, void *c, void *d)
+{ (void)self; (void)id; (void)a; (void)b; (void)c; (void)d; return GE_OK; }
+long TC SLOT(ras, 79)(void *self, unsigned long id) { (void)self; (void)id; return GE_OK; }
+
+/* ---------------------------------------------------------------- frame */
+void TC SLOT(ras, 62)(void *self, const uint8_t *vp, unsigned long id)   /* SetViewport */
+{
+    E.Ras_SetViewport(self, vp, id);
+    DevState *s = dst(R, id);
+    const GERect *g = (const GERect *)(vp + 0x10);
+    int x = (int)floorf(g->left), y = (int)floorf(g->top);
+    int w = (int)floorf(g->right - g->left), h = (int)floorf(g->bottom - g->top);
+    s->vpx = x; s->vpy = y; s->vpw = w; s->vph = h;
+    if (!s->dev) return;
+    if (x < 0) { w += x; x = 0; }
+    if (y < 0) { h += y; y = 0; }
+    if (x + w > (int)s->bbw) w = s->bbw - x;
+    if (y + h > (int)s->bbh) h = s->bbh - y;
+    if (w <= 0 || h <= 0) return;
+    D3DVIEWPORT9 v = { (DWORD)x, (DWORD)y, (DWORD)w, (DWORD)h, 0.0f, 1.0f };
+    IDirect3DDevice9_SetViewport(s->dev, &v);
+}
+
+void TC SLOT(ras, 77)(void *self, Surf *surf, unsigned long id)          /* SetRenderTarget */
+{
+    GEScreenRecord *rc = rec(R, id);
+    DevState *s = dst(R, id);
+    if (rc->render_target != surf) {
+        if (surf) surf->base.refcount++;
+        surf_unref(rc->render_target);
+        rc->render_target = surf;
+    }
+    if (!surf || !s->dev) return;
+    if (surf->kind != SK_BACK) {
+        static int warned;
+        if (!warned++) d9log("SetRenderTarget: non-back-buffer target %p (type %u) not supported", (void *)surf, surf->desc.type);
+        return;
+    }
+    if (surf->d3dsurf) IDirect3DDevice9_SetRenderTarget(s->dev, 0, surf->d3dsurf);
+    if (s->bbw != surf->desc.width || s->bbh != surf->desc.height) s->mode2d = 0;
+    s->bbw = surf->desc.width; s->bbh = surf->desc.height;
+    ((void (TC *)(void *, const void *, unsigned long))VT(self)[62])(self, rc->viewport, id);
+}
+
+long TC SLOT(ras, 4)(void *self, Surf *surf, unsigned long id)           /* BeginScene */
+{
+    DevState *s = dst(R, id);
+    ((void (TC *)(void *, void *, unsigned long))VT(self)[77])(self, surf, id);
+    if (!s->dev) return GE_LOST;
+    if (!s->in_scene && SUCCEEDED(IDirect3DDevice9_BeginScene(s->dev))) s->in_scene = 1;
+    /* 2D-only build: in a match nothing paints the world, so clear once per frame (black world) */
+    if (s->zbuf && surf == s->back && !s->frame_cleared) {
+        IDirect3DDevice9_Clear(s->dev, 0, NULL, D3DCLEAR_TARGET | D3DCLEAR_ZBUFFER, 0xff000000, 1.0f, 0);
+        s->frame_cleared = 1;
+    }
+    return GE_OK;
+}
+
+long TC SLOT(ras, 28)(void *self, unsigned long id)                      /* EndScene */
+{
+    DevState *s = dst(R, id);
+    if (s->dev && s->in_scene) { IDirect3DDevice9_EndScene(s->dev); s->in_scene = 0; }
+    return GE_OK;
+}
+
+static D3DRECT d3drect(const GERect *g)
+{
+    D3DRECT r = { (LONG)floorf(g->left), (LONG)floorf(g->top), (LONG)floorf(g->right), (LONG)floorf(g->bottom) };
+    return r;
+}
+
+long TC SLOT(ras, 6)(void *self, const GEColor *c, const GERect *rect, unsigned long id)   /* Clear */
+{
+    DevState *s = dst(R, id);
+    if (!s->dev) return GE_LOST;
+    D3DRECT r = d3drect(rect);
+    D3DCOLOR col = D3DCOLOR_COLORVALUE(c->r, c->g, c->b, 1.0f);
+    int all = r.x2 <= r.x1 || r.y2 <= r.y1;
+    IDirect3DDevice9_Clear(s->dev, all ? 0 : 1, all ? NULL : &r, D3DCLEAR_TARGET, col, 1.0f, 0);
+    return GE_OK;
+}
+
+long TC SLOT(ras, 7)(void *self, float z, const GERect *rect, unsigned long id)            /* ClearZBuffer */
+{
+    DevState *s = dst(R, id);
+    if (!s->dev) return GE_LOST;
+    if (!s->zbuf) return GE_OK;
+    D3DRECT r = d3drect(rect);
+    int all = r.x2 <= r.x1 || r.y2 <= r.y1;
+    IDirect3DDevice9_Clear(s->dev, all ? 0 : 1, all ? NULL : &r, D3DCLEAR_ZBUFFER, 0, z, 0);
+    return GE_OK;
+}
+
+static void replay_states(DevState *s)
+{
+    DWORD rs[256]; uint8_t rss[256];
+    DWORD tss[2][32]; uint8_t tsss[2][32];
+    memcpy(rs, s->rs, sizeof rs); memcpy(rss, s->rs_set, sizeof rss);
+    memcpy(tss, s->tss, sizeof tss); memcpy(tsss, s->tss_set, sizeof tsss);
+    d7_reset_cache(s);
+    for (int i = 0; i < 256; i++) if (rss[i]) d7_rs(s, i, rs[i]);
+    for (int st = 0; st < 2; st++)
+        for (int i = 0; i < 32; i++) if (tsss[st][i]) d7_tss(s, st, i, tss[st][i]);
+    IDirect3DDevice9_SetRenderState(s->dev, D3DRS_LIGHTING, rss[137] ? rs[137] : FALSE);
+    IDirect3DDevice9_SetFVF(s->dev, VTX_FVF);
+    s->mode2d = s->mode3d = 0;
+    s->tex_bound = NULL;
+}
+
+static int try_reset(Ras *r, unsigned long id)
+{
+    DevState *s = dst(r, id);
+    HRESULT hr = IDirect3DDevice9_TestCooperativeLevel(s->dev);
+    if (hr == D3DERR_DEVICELOST) return 0;
+    if (hr != D3DERR_DEVICENOTRESET && hr != D3D_OK) return 0;
+    if (s->back->d3dsurf) { IDirect3DSurface9_Release(s->back->d3dsurf); s->back->d3dsurf = NULL; }
+    if (s->txt_tex) { IDirect3DTexture9_Release(s->txt_tex); s->txt_tex = NULL; s->txt_w = s->txt_h = 0; }
+    surf_drop_rts();
+    D3DPRESENT_PARAMETERS pp;
+    fill_pp(&pp, s, s->zbuf != NULL, rec(r, id)->wait_vsync);
+    hr = IDirect3DDevice9_Reset(s->dev, &pp);
+    IDirect3DDevice9_GetBackBuffer(s->dev, 0, 0, D3DBACKBUFFER_TYPE_MONO, &s->back->d3dsurf);
+    d9log("device reset -> %08lx", hr);
+    if (FAILED(hr)) return 0;
+    IDirect3DDevice9_SetRenderTarget(s->dev, 0, s->back->d3dsurf);
+    replay_states(s);
+    return 1;
+}
+
+long TC SLOT(ras, 66)(void *self, unsigned long id)                      /* ShowScene */
+{
+    GEScreenRecord *rc = rec(R, id);
+    DevState *s = dst(R, id);
+    rc->frames++;
+    prof_frame();
+    if (rc->frames % 12 == 0) {
+        const float k = 1.0f / 12.0f;
+        unsigned long now = E.TMGetTime();
+        float secs = (now - rc->stats_time) / 1000.0f;
+        rc->poly_area_per_frame = rc->poly_area_accum * k;
+        rc->polys_per_frame = rc->drawn_polys * k;
+        rc->scene_polys_per_frame = rc->scene_polys * k;
+        rc->tex_changes_per_frame = rc->tex_changes * k;
+        if (secs > 0) {
+            rc->fps = 12.0f / secs;
+            rc->poly_area_per_sec = rc->poly_area_accum / secs;
+            rc->polys_per_sec = rc->drawn_polys / secs;
+            rc->scene_polys_per_sec = rc->scene_polys / secs;
+        }
+        rc->stats_time = now;
+        rc->drawn_polys = rc->scene_polys = rc->tex_changes = 0;
+        rc->poly_area_accum = 0;
+        static unsigned logged;
+        if (logged < 20 || rc->frames % 1200 == 0) {
+            logged++;
+            d9log("frame %u: %.1f fps", rc->frames, rc->fps);
+        }
+    }
+    if (!s->dev) return GE_LOST;
+    if (s->in_scene) { IDirect3DDevice9_EndScene(s->dev); s->in_scene = 0; }
+    s->frame_cleared = 0;
+    LONGLONG t0 = prof_now();
+    HRESULT hr = IDirect3DDevice9_Present(s->dev, NULL, NULL, NULL, NULL);
+    prof_add(P_PRESENT, t0, 0);
+    if (hr == D3DERR_DEVICELOST) {
+        static int n;
+        if (n++ < 5) d9log("Present: device lost");
+        return try_reset(R, id) ? GE_OK : GE_LOST;
+    }
+    return GE_OK;
+}
+
+/* ---------------------------------------------------------------- textures */
+static const DWORD TOP_MAP[4][3] = {           /* GE mode -> op, arg1, arg2 (D3DTA_*) */
+    {D3DTOP_SELECTARG2, D3DTA_TEXTURE, D3DTA_DIFFUSE},
+    {D3DTOP_SELECTARG1, D3DTA_TEXTURE, D3DTA_DIFFUSE},
+    {D3DTOP_MODULATE, D3DTA_TEXTURE, D3DTA_DIFFUSE},
+    {D3DTOP_MODULATE, D3DTA_TEXTURE, D3DTA_CURRENT},
+};
+
+static Surf *tex_surface(void *tex)
+{
+    uint8_t *a = *(uint8_t **)((uint8_t *)tex + 0xc);
+    if (!a) return NULL;
+    uint8_t *b = *(uint8_t **)(a + 0x3c);
+    if (!b) return NULL;
+    return *(Surf **)(b + 0x38);
+}
+
+void TC SLOT(ras, 61)(void *self, uint8_t *tex, unsigned long id)        /* SetTexture */
+{
+    GEScreenRecord *rc = rec(R, id);
+    DevState *s = dst(R, id);
+    s->d7tex = NULL;
+    if (tex != rc->current_texture || (tex && tex[0x6a])) {
+        rc->unk_33c = tex != NULL;
+        if (rc->current_texture) E.Tex_Dereference(rc->current_texture);
+        rc->current_texture = tex;
+        if (tex) { ((int32_t *)tex)[1]++; E.Tex_Promote(tex); }
+        rc->tex_changes++;
+    }
+    if (!s->dev) return;
+    if (!tex) {
+        IDirect3DDevice9_SetTexture(s->dev, 0, NULL);
+        s->tex_bound = NULL;
+        d7_tss(s, 0, D3DTSS_COLOROP, D3DTOP_SELECTARG2); d7_tss(s, 0, D3DTSS_COLORARG2, D3DTA_DIFFUSE);
+        d7_tss(s, 0, D3DTSS_ALPHAOP, D3DTOP_SELECTARG2); d7_tss(s, 0, D3DTSS_ALPHAARG2, D3DTA_DIFFUSE);
+        d7_tss(s, 1, D3DTSS_COLOROP, D3DTOP_DISABLE);
+        d7_apply_colorkey(s, 0);
+        return;
+    }
+    Surf *surf = tex_surface(tex);
+    IDirect3DTexture9 *t = surf ? surf_texture(surf, s->dev) : NULL;
+    if ((void *)t != s->tex_bound) { IDirect3DDevice9_SetTexture(s->dev, 0, (IDirect3DBaseTexture9 *)t); s->tex_bound = t; }
+    uint32_t *f = (uint32_t *)tex;
+    uint32_t cm = f[0x10 / 4] & 3, am = f[0x14 / 4] & 3;
+    d7_tss(s, 0, D3DTSS_COLOROP, TOP_MAP[cm][0]);
+    d7_tss(s, 0, D3DTSS_COLORARG1, TOP_MAP[cm][1]);
+    d7_tss(s, 0, D3DTSS_COLORARG2, TOP_MAP[cm][2]);
+    d7_tss(s, 0, D3DTSS_ALPHAOP, TOP_MAP[am][0]);
+    d7_tss(s, 0, D3DTSS_ALPHAARG1, TOP_MAP[am][1]);
+    d7_tss(s, 0, D3DTSS_ALPHAARG2, TOP_MAP[am][2]);
+    static const DWORD addr[3] = {3, 2, 1};       /* GE clamp/mirror/wrap -> D3D7 address values */
+    uint32_t ad = f[0x18 / 4];
+    d7_tss(s, 0, 12, addr[ad < 3 ? ad : 2]);
+    uint32_t mn = f[0x1c / 4], mg = f[0x20 / 4], mp = f[0x24 / 4];
+    d7_tss(s, 0, 17, mn < 3 ? mn + 1 : 2);
+    d7_tss(s, 0, 16, mg < 3 ? mg + 1 : 2);
+    d7_tss(s, 0, 18, mp < 3 ? mp + 1 : 1);
+    d7_tss(s, 0, 19, f[0x28 / 4]);
+    d7_tss(s, 1, D3DTSS_COLOROP, D3DTOP_DISABLE);
+    d7_tss(s, 1, D3DTSS_ALPHAOP, D3DTOP_DISABLE);
+    d7_apply_colorkey(s, surf && (surf->parent ? surf->parent : surf)->has_ck);
+}
+
+long TC SLOT(ras, 72)(void *self, void *t) { (void)self; (void)t; return GE_OK; }
+long TC SLOT(ras, 73)(void *self, void *t) { (void)self; (void)t; return GE_OK; }
+long TC SLOT(ras, 76)(void *self, void *t) { (void)self; (void)t; return GE_OK; }
+void TC SLOT(ras, 74)(void *self, void *t) { (void)self; (void)t; }
+
+/* ---------------------------------------------------------------- render state setters */
+static const DWORD CMP[8] = {1, 2, 4, 3, 6, 7, 5, 8};
+#define CMPV(v) CMP[(v) & 7]
+
+void TC SLOT(ras, 37)(void *self, unsigned long v, unsigned long id)
+{ E.Ras_SetAlphaTesting(self, v, id); d7_rs(dst(R, id), 15, v != 0); }
+void TC SLOT(ras, 38)(void *self, unsigned long v, unsigned long id)
+{ E.Ras_SetAlphaTestingCompareState(self, v, id); d7_rs(dst(R, id), 25, CMPV(v)); }
+void TC SLOT(ras, 39)(void *self, float v, unsigned long id)
+{ E.Ras_SetAlphaTestingRefValue(self, v, id); d7_rs(dst(R, id), 24, (DWORD)lroundf(v * 255.0f)); }
+void TC SLOT(ras, 42)(void *self, unsigned long v, unsigned long id) { E.Ras_SetAntiAliasing(self, v, id); }
+void TC SLOT(ras, 43)(void *self, unsigned long src, unsigned long dstf, unsigned long id)
+{
+    E.Ras_SetBlending(self, src, dstf, id);
+    static const DWORD B[13] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13};
+    DevState *s = dst(R, id);
+    d7_rs(s, 27, !(src == 1 && dstf == 0));
+    d7_rs(s, 19, B[src < 13 ? src : 1]);
+    d7_rs(s, 20, B[dstf < 13 ? dstf : 0]);
+}
+void TC SLOT(ras, 44)(void *self, unsigned long v, unsigned long id)
+{ E.Ras_SetColorKeying(self, v, id); d7_rs(dst(R, id), 41, v != 0); }
+void TC SLOT(ras, 45)(void *self, unsigned long v)
+{
+    E.Ras_SetCulling(self, v);
+    for (int i = 0; i < MAX_SCREENS; i++)
+        if (R->st[i].dev) d7_rs(&R->st[i], 22, v == 1 ? 2 : v == 2 ? 3 : 1);
+}
+void TC SLOT(ras, 47)(void *self, unsigned char v, unsigned long id) { E.Ras_SetDisplayNoTextureMode(self, v, id); }
+void TC SLOT(ras, 48)(void *self, unsigned char v, unsigned long id) { E.Ras_SetDisplayOverdrawMode(self, v, id); }
+void TC SLOT(ras, 49)(void *self, unsigned long v, unsigned long id)
+{ E.Ras_SetDithering(self, v, id); d7_rs(dst(R, id), 26, v == 1); }
+void TC SLOT(ras, 50)(void *self, unsigned long v, unsigned long id)
+{ E.Ras_SetDrawStyle(self, v, id); d7_rs(dst(R, id), 8, v == 1 ? 2 : v == 2 ? 1 : 3); }
+void TC SLOT(ras, 51)(void *self, unsigned long v, unsigned long id)
+{ E.Ras_SetFog(self, v, id); d7_rs(dst(R, id), 28, v == 1); }
+void TC SLOT(ras, 52)(void *self, const GEColor *c, unsigned long id) { E.Ras_SetFogColor(self, c, id); }
+void TC SLOT(ras, 53)(void *self, float a, float b, unsigned long id) { E.Ras_SetFogRange(self, a, b, id); }
+void TC SLOT(ras, 54)(void *self, unsigned long v, unsigned long id) { E.Ras_SetFogType(self, v, id); }
+void TC SLOT(ras, 55)(void *self, float v, unsigned long id) { E.Ras_SetFogValue(self, v, id); }
+void TC SLOT(ras, 56)(void *self, unsigned long v, unsigned long id)
+{ E.Ras_SetLighting(self, v, id); d7_rs(dst(R, id), 137, v == 1); }
+void TC SLOT(ras, 58)(void *self, unsigned long v, unsigned long id)
+{ E.Ras_SetShading(self, v, id); d7_rs(dst(R, id), 9, v == 1 ? 2 : 1); }
+void TC SLOT(ras, 59)(void *self, unsigned long v, unsigned long id) { E.Ras_SetShadingColorSource(self, v, id); }
+void TC SLOT(ras, 60)(void *self, unsigned long v, unsigned long id)
+{ E.Ras_SetSpecular(self, v, id); d7_rs(dst(R, id), 29, v == 1); }
+void TC SLOT(ras, 63)(void *self, unsigned char v, unsigned long id) { E.Ras_SetWaitForVSync(self, v, id); }
+void TC SLOT(ras, 64)(void *self, unsigned long v, unsigned long id)
+{
+    E.Ras_SetZBuffer(self, v, id);
+    DevState *s = dst(R, id);
+    d7_rs(s, 7, (v & 3) != 0 && s->zbuf);
+    d7_rs(s, 14, (v & 1) != 0);
+}
+void TC SLOT(ras, 65)(void *self, unsigned long v, unsigned long id)
+{ E.Ras_SetZCompare(self, v, id); d7_rs(dst(R, id), 23, CMPV(v)); }
+
+/* ---------------------------------------------------------------- queries */
+unsigned char TC SLOT(ras, 5)(void *self, void *t, unsigned long id) { (void)self; (void)t; (void)id; return 1; }
+unsigned long TC SLOT(ras, 31)(void *self, unsigned long id, unsigned long cap) { (void)self; (void)id; (void)cap; return 0; }
+unsigned char TC SLOT(ras, 32)(void *self, unsigned long id) { (void)self; (void)id; return 1; }
+unsigned char TC SLOT(ras, 33)(void *self, unsigned long id) { (void)self; (void)id; return 0; }
+long TC SLOT(ras, 81)(void *self, unsigned long id, unsigned long *a, unsigned long *b)
+{
+    (void)self; (void)id;
+    if (a) *a = 256u << 20;
+    if (b) *b = 256u << 20;
+    return GE_OK;
+}
+long TC SLOT(ras, 29)(void *self, unsigned long id, unsigned long *o) { (void)self; (void)id; *o = 256u << 20; return GE_OK; }
+long TC SLOT(ras, 30)(void *self, unsigned long id, unsigned long *o) { (void)self; (void)id; *o = 256u << 20; return GE_OK; }
+
+/* ---------------------------------------------------------------- objects */
+extern void *va_new(unsigned long type, unsigned long n);
+extern void *pa_new(unsigned long n);
+void *TC SLOT(ras, 10)(void *self, unsigned long n) { (void)self; return pa_new(n); }
+void *TC SLOT(ras, 11)(void *self, unsigned long type, unsigned long n) { (void)self; return va_new(type, n); }
+
+/* ---------------------------------------------------------------- drawing */
+static void draw_tris(DevState *s, const uint16_t *idx, UINT nidx, const Vtx *v, UINT nv)
+{
+    if (!s->in_scene) {                           /* drawing outside Begin/EndScene: open one */
+        if (SUCCEEDED(IDirect3DDevice9_BeginScene(s->dev))) s->in_scene = 1;
+    }
+    IDirect3DDevice9_SetFVF(s->dev, VTX_FVF);
+    IDirect3DDevice9_DrawIndexedPrimitiveUP(s->dev, D3DPT_TRIANGLELIST, 0, nv, nidx / 3, idx, D3DFMT_INDEX16, v, sizeof(Vtx));
+}
+
+long TC SLOT(ras, 21)(void *self, uint8_t *bmp, unsigned long id)        /* Draw(GEBitmap*) */
+{
+    DevState *s = dst(R, id);
+    if (!s->dev) return GE_LOST;
+    EnterCriticalSection(&R->cs);
+    set2d(R, id);
+    uint8_t *tex = (*(uint8_t ***)(bmp + 0x14))[id];
+    long rv = GE_OK;
+    if (!tex) { rv = GE_NOTEX; goto out; }
+    VArray *va = *(VArray **)(bmp + 0x10);
+    float scale = *(float *)(tex + 0x4c);
+    if (scale != 1.0f) {
+        float ou = *(float *)(tex + 0x2c), ov = *(float *)(tex + 0x30);
+        GETexCoord tc[4];
+        for (int i = 0; i < 4; i++) ((void (TC *)(void *, GETexCoord *, unsigned long))VT(va)[7])(va, &tc[i], i);
+        for (int i = 0; i < 4; i++) { tc[i].u = tc[i].u * scale + ou; tc[i].v = tc[i].v * scale + ov; }
+        for (int i = 0; i < 4; i++) ((void (TC *)(void *, GETexCoord *, unsigned long))VT(va)[13])(va, &tc[i], i);
+    }
+    ((void (TC *)(void *, void *, unsigned long))VT(self)[61])(self, tex, id);
+    static const uint16_t q[6] = {0, 1, 2, 2, 1, 3};
+    Vtx v[4];
+    if (va->color) memcpy(v, va->data, sizeof v);
+    else for (int i = 0; i < 4; i++) {
+        const float *p = (const float *)(va->data + i * 32);
+        v[i] = (Vtx){p[0], p[1], p[2], p[3], p[4], p[5], 0xffffffff, p[6], p[7]};
+    }
+    draw_tris(s, q, 6, v, 4);
+out:
+    LeaveCriticalSection(&R->cs);
+    return rv;
+}
+
+/* Draw(GEPolygonArray&, npolys, GEVertexArray&, nverts, GETexture*, id, bool) */
+long TC SLOT(ras, 13)(void *self, PArray *pa, unsigned long np, VArray *va, unsigned long nv, void *tex,
+                      unsigned long id, unsigned char flag)
+{
+    (void)flag;
+    DevState *s = dst(R, id);
+    if (!s->dev) return GE_LOST;
+    if (!np || !nv) return GE_OK;
+    EnterCriticalSection(&R->cs);
+    set3d(R, id);
+    IDirect3DDevice9_SetTransform(s->dev, D3DTS_WORLD, &IDENT);
+    d7_rs(s, 136, TRUE);
+    ((void (TC *)(void *, void *, unsigned long))VT(self)[61])(self, tex, id);
+    Vtx *v = (Vtx *)va->data, *tmp = NULL;
+    if (!va->color) {
+        tmp = malloc(nv * sizeof(Vtx));
+        for (unsigned long i = 0; i < nv; i++) {
+            const float *p = (const float *)(va->data + i * 32);
+            tmp[i] = (Vtx){p[0], p[1], p[2], p[3], p[4], p[5], 0xffffffff, p[6], p[7]};
+        }
+        v = tmp;
+    }
+    draw_tris(s, pa->idx, np * 3, v, nv);
+    free(tmp);
+    rec(R, id)->scene_polys += np;
+    LeaveCriticalSection(&R->cs);
+    return GE_OK;
+}
+
+/* Draw(GERhombus*, id): an untextured 2D quad from the rhombus's 4-vertex array */
+long TC SLOT(ras, 17)(void *self, uint8_t *rh, unsigned long id)
+{
+    DevState *s = dst(R, id);
+    if (!s->dev) return GE_LOST;
+    EnterCriticalSection(&R->cs);
+    set2d(R, id);
+    ((void (TC *)(void *, void *, unsigned long))VT(self)[61])(self, NULL, id);
+    VArray *va = *(VArray **)rh;
+    Vtx v[4];
+    if (va->color) memcpy(v, va->data, sizeof v);
+    else for (int i = 0; i < 4; i++) {
+        const float *p = (const float *)(va->data + i * 32);
+        v[i] = (Vtx){p[0], p[1], p[2], p[3], p[4], p[5], 0xffffffff, p[6], p[7]};
+    }
+    static const uint16_t q[6] = {0, 1, 2, 2, 1, 3};
+    draw_tris(s, q, 6, v, 4);
+    LeaveCriticalSection(&R->cs);
+    return GE_OK;
+}
+
+/* Draw(GELine* lines, n, id): GELine is 12 bytes {GEVertexArray* (2 vertices), GETexture** per screen, ?}.
+ * The texture comes from the first line; x and y are nudged by 0.001 like DX7 did. */
+long TC SLOT(ras, 20)(void *self, uint8_t *lines, unsigned long n, unsigned long id)
+{
+    DevState *s = dst(R, id);
+    if (!s->dev) return GE_LOST;
+    if (!n) return GE_OK;
+    EnterCriticalSection(&R->cs);
+    set2d(R, id);
+    uint8_t *tex = (*(uint8_t ***)(lines + 4))[id];
+    ((void (TC *)(void *, void *, unsigned long))VT(self)[61])(self, tex, id);
+    Vtx stackbuf[64], *v = n * 2 <= 64 ? stackbuf : malloc(n * 2 * sizeof(Vtx));
+    for (unsigned long i = 0; i < n; i++) {
+        VArray *va = *(VArray **)(lines + i * 12);
+        if (tex) {
+            float scale = *(float *)(tex + 0x4c);
+            if (scale != 1.0f) {                 /* DX7 rescales the first vertex's uv only */
+                GETexCoord tc;
+                ((void (TC *)(void *, GETexCoord *, unsigned long))VT(va)[7])(va, &tc, 0);
+                tc.u = tc.u * scale + *(float *)(tex + 0x2c);
+                tc.v = tc.v * scale + *(float *)(tex + 0x30);
+                ((void (TC *)(void *, GETexCoord *, unsigned long))VT(va)[13])(va, &tc, 0);
+            }
+        }
+        for (int k = 0; k < 2; k++) {
+            Vtx *o = &v[i * 2 + k];
+            if (va->color) *o = ((Vtx *)va->data)[k];
+            else {
+                const float *p = (const float *)(va->data + k * 32);
+                *o = (Vtx){p[0], p[1], p[2], p[3], p[4], p[5], 0xffffffff, p[6], p[7]};
+            }
+            o->x += 0.001f; o->y += 0.001f;
+        }
+    }
+    if (!s->in_scene && SUCCEEDED(IDirect3DDevice9_BeginScene(s->dev))) s->in_scene = 1;
+    IDirect3DDevice9_SetFVF(s->dev, VTX_FVF);
+    IDirect3DDevice9_DrawPrimitiveUP(s->dev, D3DPT_LINELIST, n, v, sizeof(Vtx));
+    if (v != stackbuf) free(v);
+    LeaveCriticalSection(&R->cs);
+    return GE_OK;
+}
+
+/* ---------------------------------------------------------------- overlay draws onto the back buffer
+ * Quads drawn on top of whatever the engine has set up: save the few states we touch, restore after. */
+typedef struct {
+    DWORD rs[14], tss[8], samp[5], fvf;
+    IDirect3DBaseTexture9 *tex;
+    D3DVIEWPORT9 vp; RECT sc;
+} Saved;
+static const D3DRENDERSTATETYPE SAVE_RS[14] = {
+    D3DRS_ALPHABLENDENABLE, D3DRS_SRCBLEND, D3DRS_DESTBLEND, D3DRS_ALPHATESTENABLE, D3DRS_ALPHAFUNC, D3DRS_ALPHAREF,
+    D3DRS_ZENABLE, D3DRS_ZWRITEENABLE, D3DRS_CULLMODE, D3DRS_LIGHTING, D3DRS_FOGENABLE, D3DRS_FILLMODE,
+    D3DRS_SCISSORTESTENABLE, D3DRS_CLIPPING};
+static const struct { DWORD st; D3DTEXTURESTAGESTATETYPE t; } SAVE_TSS[8] = {
+    {0, D3DTSS_COLOROP}, {0, D3DTSS_COLORARG1}, {0, D3DTSS_COLORARG2}, {0, D3DTSS_ALPHAOP},
+    {0, D3DTSS_ALPHAARG1}, {0, D3DTSS_ALPHAARG2}, {1, D3DTSS_COLOROP}, {1, D3DTSS_ALPHAOP}};
+static const D3DSAMPLERSTATETYPE SAVE_SAMP[5] = {D3DSAMP_MINFILTER, D3DSAMP_MAGFILTER, D3DSAMP_MIPFILTER, D3DSAMP_ADDRESSU, D3DSAMP_ADDRESSV};
+
+static void overlay_begin(DevState *s, Saved *sv, IDirect3DTexture9 *t, int blend, int alphatest, int linear)
+{
+    IDirect3DDevice9 *d = s->dev;
+    for (int i = 0; i < 14; i++) IDirect3DDevice9_GetRenderState(d, SAVE_RS[i], &sv->rs[i]);
+    for (int i = 0; i < 8; i++) IDirect3DDevice9_GetTextureStageState(d, SAVE_TSS[i].st, SAVE_TSS[i].t, &sv->tss[i]);
+    for (int i = 0; i < 5; i++) IDirect3DDevice9_GetSamplerState(d, 0, SAVE_SAMP[i], &sv->samp[i]);
+    IDirect3DDevice9_GetFVF(d, &sv->fvf);
+    IDirect3DDevice9_GetTexture(d, 0, &sv->tex);
+    IDirect3DDevice9_GetViewport(d, &sv->vp);
+    IDirect3DDevice9_GetScissorRect(d, &sv->sc);
+
+    IDirect3DDevice9_SetTexture(d, 0, (IDirect3DBaseTexture9 *)t);
+    IDirect3DDevice9_SetTextureStageState(d, 0, D3DTSS_COLOROP, D3DTOP_SELECTARG1);
+    IDirect3DDevice9_SetTextureStageState(d, 0, D3DTSS_COLORARG1, D3DTA_TEXTURE);
+    IDirect3DDevice9_SetTextureStageState(d, 0, D3DTSS_ALPHAOP, D3DTOP_SELECTARG1);
+    IDirect3DDevice9_SetTextureStageState(d, 0, D3DTSS_ALPHAARG1, D3DTA_TEXTURE);
+    IDirect3DDevice9_SetTextureStageState(d, 1, D3DTSS_COLOROP, D3DTOP_DISABLE);
+    IDirect3DDevice9_SetTextureStageState(d, 1, D3DTSS_ALPHAOP, D3DTOP_DISABLE);
+    DWORD f = linear ? D3DTEXF_LINEAR : D3DTEXF_POINT;
+    IDirect3DDevice9_SetSamplerState(d, 0, D3DSAMP_MINFILTER, f);
+    IDirect3DDevice9_SetSamplerState(d, 0, D3DSAMP_MAGFILTER, f);
+    IDirect3DDevice9_SetSamplerState(d, 0, D3DSAMP_MIPFILTER, D3DTEXF_NONE);
+    IDirect3DDevice9_SetSamplerState(d, 0, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP);
+    IDirect3DDevice9_SetSamplerState(d, 0, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
+    IDirect3DDevice9_SetRenderState(d, D3DRS_ALPHABLENDENABLE, blend);
+    IDirect3DDevice9_SetRenderState(d, D3DRS_SRCBLEND, D3DBLEND_SRCALPHA);
+    IDirect3DDevice9_SetRenderState(d, D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA);
+    IDirect3DDevice9_SetRenderState(d, D3DRS_ALPHATESTENABLE, alphatest);
+    IDirect3DDevice9_SetRenderState(d, D3DRS_ALPHAFUNC, D3DCMP_GREATER);
+    IDirect3DDevice9_SetRenderState(d, D3DRS_ALPHAREF, 0);
+    IDirect3DDevice9_SetRenderState(d, D3DRS_ZENABLE, FALSE);
+    IDirect3DDevice9_SetRenderState(d, D3DRS_ZWRITEENABLE, FALSE);
+    IDirect3DDevice9_SetRenderState(d, D3DRS_CULLMODE, D3DCULL_NONE);
+    IDirect3DDevice9_SetRenderState(d, D3DRS_LIGHTING, FALSE);
+    IDirect3DDevice9_SetRenderState(d, D3DRS_FOGENABLE, FALSE);
+    IDirect3DDevice9_SetRenderState(d, D3DRS_FILLMODE, D3DFILL_SOLID);
+    IDirect3DDevice9_SetRenderState(d, D3DRS_SCISSORTESTENABLE, FALSE);
+    IDirect3DDevice9_SetRenderState(d, D3DRS_CLIPPING, TRUE);
+    D3DVIEWPORT9 vp = {0, 0, s->bbw, s->bbh, 0, 1};
+    IDirect3DDevice9_SetViewport(d, &vp);
+}
+
+static void overlay_end(DevState *s, Saved *sv)
+{
+    IDirect3DDevice9 *d = s->dev;
+    for (int i = 0; i < 14; i++) IDirect3DDevice9_SetRenderState(d, SAVE_RS[i], sv->rs[i]);
+    for (int i = 0; i < 8; i++) IDirect3DDevice9_SetTextureStageState(d, SAVE_TSS[i].st, SAVE_TSS[i].t, sv->tss[i]);
+    for (int i = 0; i < 5; i++) IDirect3DDevice9_SetSamplerState(d, 0, SAVE_SAMP[i], sv->samp[i]);
+    IDirect3DDevice9_SetFVF(d, sv->fvf);
+    IDirect3DDevice9_SetTexture(d, 0, sv->tex);
+    if (sv->tex) IDirect3DBaseTexture9_Release(sv->tex);
+    IDirect3DDevice9_SetViewport(d, &sv->vp);
+    IDirect3DDevice9_SetScissorRect(d, &sv->sc);
+}
+
+/* a pixel-exact quad: D3D9 samples texel centres at pixel centres when the quad is shifted by -0.5 */
+static void overlay_quad(DevState *s, float x, float y, float w, float h, float u1, float v1)
+{
+    float x0 = x - 0.5f, y0 = y - 0.5f, x1 = x0 + w, y1 = y0 + h;
+    Vtx q[4] = {
+        {x0, y0, 0, 0, 0, 0, 0xffffffff, 0, 0}, {x1, y0, 0, 0, 0, 0, 0xffffffff, u1, 0},
+        {x0, y1, 0, 0, 0, 0, 0xffffffff, 0, v1}, {x1, y1, 0, 0, 0, 0, 0xffffffff, u1, v1},
+    };
+    static const uint16_t qi[6] = {0, 1, 2, 2, 1, 3};
+    draw_tris(s, qi, 6, q, 4);
+}
+
+/* GDI scratch: a top-down 32-bit DIB the text is rasterised into, white on black */
+static HDC g_tdc; static HBITMAP g_tdib; static HGDIOBJ g_told; static uint32_t *g_tbits; static int g_tw, g_th;
+
+static int scratch(int w, int h)
+{
+    if (g_tdib && w <= g_tw && h <= g_th) return 1;
+    int nw = w > g_tw ? w + 64 : g_tw, nh = h > g_th ? h + 16 : g_th;
+    if (!g_tdc) g_tdc = CreateCompatibleDC(NULL);
+    BITMAPINFO bi = {0};
+    bi.bmiHeader.biSize = sizeof bi.bmiHeader; bi.bmiHeader.biWidth = nw; bi.bmiHeader.biHeight = -nh;
+    bi.bmiHeader.biPlanes = 1; bi.bmiHeader.biBitCount = 32; bi.bmiHeader.biCompression = BI_RGB;
+    void *bits;
+    HBITMAP b = CreateDIBSection(NULL, &bi, DIB_RGB_COLORS, &bits, NULL, 0);
+    if (!b) return 0;
+    if (g_tdib) { SelectObject(g_tdc, g_told); DeleteObject(g_tdib); }
+    g_told = SelectObject(g_tdc, b);
+    g_tdib = b; g_tbits = bits; g_tw = nw; g_th = nh;
+    return 1;
+}
+
+static int text_tex(DevState *s, int w, int h)
+{
+    if (s->txt_tex && (int)s->txt_w >= w && (int)s->txt_h >= h) return 1;
+    uint32_t tw = s->txt_w ? s->txt_w : 512, th = s->txt_h ? s->txt_h : 64;
+    while ((int)tw < w) tw *= 2;
+    while ((int)th < h) th *= 2;
+    if (s->txt_tex) IDirect3DTexture9_Release(s->txt_tex);
+    s->txt_tex = NULL;
+    if (FAILED(IDirect3DDevice9_CreateTexture(s->dev, tw, th, 1, D3DUSAGE_DYNAMIC, D3DFMT_A8R8G8B8, D3DPOOL_DEFAULT,
+                                              &s->txt_tex, NULL))) { d9log("text texture %ux%u failed", tw, th); return 0; }
+    s->txt_w = tw; s->txt_h = th;
+    return 1;
+}
+
+static inline uint32_t over(uint32_t dst, uint32_t rgb, uint32_t a)   /* straight-alpha "src over dst" */
+{
+    if (!a) return dst;
+    uint32_t da = dst >> 24;
+    uint32_t oa = a + da * (255 - a) / 255;
+    if (!oa) return 0;
+    uint32_t out = oa << 24;
+    for (int sh = 0; sh <= 16; sh += 8) {
+        uint32_t sc = (rgb >> sh) & 255, dc = (dst >> sh) & 255;
+        out |= ((sc * a + dc * da * (255 - a) / 255) / oa) << sh;
+    }
+    return out;
+}
+
+/* text on the back buffer without touching its DC: GDI into the scratch DIB, then a textured quad */
+static long text_overlay(Ras *r, DevState *s, uint8_t *t, const GERect *clip)
+{
+    float *tf = (float *)t;
+    uint8_t *font = *(uint8_t **)(t + 0x44);
+    const char *str = *(const char **)(t + 0x34);
+    int len = *(int *)(t + 0x38), mlen = *(int *)(t + 0x3c);
+    if (!font || !str || len <= 0) return GE_OK;
+    if (!scratch(16, 16)) return GE_FAIL;
+    HGDIOBJ of = SelectObject(g_tdc, *(HFONT *)(font + 0x18));
+    SIZE msz = {0}, sz = {0};
+    GetTextExtentPoint32A(g_tdc, str, mlen, &msz);
+    GetTextExtentPoint32A(g_tdc, str, len, &sz);
+    float x = tf[0], y = tf[1];
+    uint32_t al = *(uint32_t *)(t + 0x48);
+    if (al == 1) x -= (float)(msz.cx / 2);
+    else if (al == 2) x -= (float)msz.cx;
+    const int PX = 4, PY = 1;                      /* room for overhang and the 1-pixel shadow */
+    int w = sz.cx + 2 * PX + 1, h = sz.cy + 2 * PY + 1;
+    if (w > 4096) w = 4096;
+    if (!scratch(w, h) || !text_tex(s, w, h)) { SelectObject(g_tdc, of); return GE_FAIL; }
+    SelectObject(g_tdc, *(HFONT *)(font + 0x18));
+    for (int yy = 0; yy < h; yy++) memset(g_tbits + yy * g_tw, 0, w * 4);
+    SetBkMode(g_tdc, TRANSPARENT);
+    SetTextColor(g_tdc, RGB(255, 255, 255));
+    SetTextAlign(g_tdc, TA_TOP | TA_LEFT);
+    ExtTextOutA(g_tdc, PX, PY, 0, NULL, str, len, NULL);
+    GdiFlush();
+    SelectObject(g_tdc, of);
+
+    uint32_t fg = (uint32_t)(int)(tf[5] * 255.0f) << 16 | (uint32_t)(int)(tf[6] * 255.0f) << 8 | (uint32_t)(int)(tf[7] * 255.0f);
+    uint32_t bg = (uint32_t)(int)(tf[2] * 255.0f) << 16 | (uint32_t)(int)(tf[3] * 255.0f) << 8 | (uint32_t)(int)(tf[4] * 255.0f);
+    int opaque = !t[0x4c];
+    int shadow = (*(uint32_t *)(font + 0x20) & 0x10) != 0;
+    uint32_t shc = tf[5] + tf[6] + tf[7] > 1.5f ? 0x000000 : 0xffffff;
+
+    D3DLOCKED_RECT lr;
+    if (FAILED(IDirect3DTexture9_LockRect(s->txt_tex, 0, &lr, NULL, D3DLOCK_DISCARD))) return GE_FAIL;
+    for (int yy = 0; yy < h; yy++) {
+        uint32_t *o = (uint32_t *)((uint8_t *)lr.pBits + yy * lr.Pitch);
+        const uint32_t *m = g_tbits + yy * g_tw, *ms = yy > 0 ? g_tbits + (yy - 1) * g_tw : NULL;
+        for (int xx = 0; xx < w; xx++) {
+            uint32_t px = 0;
+            if (opaque && xx >= PX && xx < PX + sz.cx && yy >= PY && yy < PY + sz.cy) px = 0xff000000 | bg;
+            if (shadow && ms && xx > 0) {
+                uint32_t c = ms[xx - 1], a = c & 255;
+                if (((c >> 8) & 255) > a) a = (c >> 8) & 255;
+                if (((c >> 16) & 255) > a) a = (c >> 16) & 255;
+                px = over(px, shc, a);
+            }
+            uint32_t c = m[xx], a = c & 255;
+            if (((c >> 8) & 255) > a) a = (c >> 8) & 255;
+            if (((c >> 16) & 255) > a) a = (c >> 16) & 255;
+            o[xx] = over(px, fg, a);
+        }
+    }
+    IDirect3DTexture9_UnlockRect(s->txt_tex, 0);
+
+    unsigned long id = (unsigned long)(s - r->st);
+    set2d(r, id);
+    Saved sv;
+    overlay_begin(s, &sv, s->txt_tex, TRUE, FALSE, FALSE);
+    if (clip) {
+        RECT sc = { (LONG)floorf(clip->left), (LONG)floorf(clip->top), (LONG)floorf(clip->right), (LONG)floorf(clip->bottom) };
+        if (sc.left < 0) sc.left = 0;
+        if (sc.top < 0) sc.top = 0;
+        if (sc.right > (LONG)s->bbw) sc.right = s->bbw;
+        if (sc.bottom > (LONG)s->bbh) sc.bottom = s->bbh;
+        if (sc.right <= sc.left || sc.bottom <= sc.top) { overlay_end(s, &sv); return GE_OK; }
+        IDirect3DDevice9_SetScissorRect(s->dev, &sc);
+        IDirect3DDevice9_SetRenderState(s->dev, D3DRS_SCISSORTESTENABLE, TRUE);
+    }
+    overlay_quad(s, floorf(x) - PX, floorf(y) - PY, (float)w, (float)h, (float)w / s->txt_w, (float)h / s->txt_h);
+    overlay_end(s, &sv);
+    s->tex_bound = (void *)-1;
+    return GE_OK;
+}
+
+/* text through GDI on the target surface's DC */
+static long draw_text(Ras *r, uint8_t *t, Surf *surf, const GERect *clip)
+{
+    if (surf->kind == SK_BACK && !surf->textlocked) {
+        for (int i = 0; i < MAX_SCREENS; i++)
+            if (r->st[i].back == surf && r->st[i].dev) {
+                EnterCriticalSection(&r->cs);
+                long rv = text_overlay(r, &r->st[i], t, clip);
+                LeaveCriticalSection(&r->cs);
+                return rv;
+            }
+    }
+    void **svt = VT(surf);
+    int locked_here = 0;
+    if (!((unsigned char (TC *)(void *))svt[14])(surf)) {
+        long e = ((long (TC *)(void *))svt[29])(surf);
+        if (e) return e;
+        locked_here = 1;
+    }
+    HDC dc = ((HDC (TC *)(void *))svt[22])(surf);
+    long rv = GE_OK;
+    if (!dc) { rv = GE_FAIL; goto out; }
+    float *tf = (float *)t;
+    SetBkMode(dc, t[0x4c] ? TRANSPARENT : OPAQUE);
+    COLORREF fg = RGB((int)(tf[5] * 255.0f), (int)(tf[6] * 255.0f), (int)(tf[7] * 255.0f));
+    COLORREF oldfg = SetTextColor(dc, fg);
+    COLORREF oldbg = SetBkColor(dc, RGB((int)(tf[2] * 255.0f), (int)(tf[3] * 255.0f), (int)(tf[4] * 255.0f)));
+    uint8_t *font = *(uint8_t **)(t + 0x44);
+    ((int32_t *)font)[1]++;
+    HGDIOBJ oldfont = SelectObject(dc, *(HFONT *)(font + 0x18));
+    const char *str = *(const char **)(t + 0x34);
+    int len = *(int *)(t + 0x38), mlen = *(int *)(t + 0x3c);
+    float x = tf[0], y = tf[1];
+    SIZE sz;
+    if (GetTextExtentPoint32A(dc, str, mlen, &sz)) {
+        uint32_t al = *(uint32_t *)(t + 0x48);
+        if (al == 1) x -= (float)(sz.cx / 2);
+        else if (al == 2) x -= (float)sz.cx;
+    }
+    RECT rc = {0};
+    UINT opt = 0;
+    if (clip) {
+        rc = (RECT){ (LONG)floorf(clip->left), (LONG)floorf(clip->top), (LONG)floorf(clip->right), (LONG)floorf(clip->bottom) };
+        opt = ETO_CLIPPED;
+    }
+    if (*(uint32_t *)(font + 0x20) & 0x10) {
+        int dark = tf[5] + tf[6] + tf[7] > 1.5f;
+        SetTextColor(dc, dark ? RGB(0, 0, 0) : RGB(255, 255, 255));
+        ExtTextOutA(dc, (int)x + 1, (int)y + 1, opt, clip ? &rc : NULL, str, len, NULL);
+        SetTextColor(dc, fg);
+    }
+    if (!ExtTextOutA(dc, (int)x, (int)y, opt, clip ? &rc : NULL, str, len, NULL)) rv = GE_FAIL;
+    SelectObject(dc, oldfont);
+    SetTextColor(dc, oldfg);
+    SetBkColor(dc, oldbg);
+    E.URef_Dereference(font);
+out:
+    if (locked_here) ((long (TC *)(void *))svt[30])(surf);
+    return rv;
+}
+
+long TC SLOT(ras, 16)(void *self, uint8_t *t, Surf *surf)
+{
+    if (!surf) return GE_FAIL;
+    LONGLONG t0 = prof_now();
+    long rv = draw_text(R, t, surf, NULL);
+    prof_add(P_TEXT, t0, 1);
+    return rv;
+}
+
+long TC SLOT(ras, 15)(void *self, uint8_t *t, const GERect *rect, Surf *surf)
+{
+    uint8_t *font = *(uint8_t **)(t + 0x44);
+    void *fb = font ? *(void **)(font + 0x24) : NULL;
+    if (fb) return E.FontBitmap_Draw(fb, t, rect, self, 0);
+    if (!surf) return GE_FAIL;
+    LONGLONG t0 = prof_now();
+    long rv = draw_text(R, t, surf, rect);
+    prof_add(P_TEXT, t0, 1);
+    return rv;
+}
+
+/* blits onto the back buffer: textured quad (the back buffer is GPU memory) */
+long ras_blit_to_back(Surf *src, const RECT *sr, Surf *dstsurf, const RECT *dr, int use_ck, int linear)
+{
+    Ras *r = &g_ras;
+    DevState *s = NULL;
+    for (int i = 0; i < MAX_SCREENS; i++) if (r->st[i].back == dstsurf) s = &r->st[i];
+    if (!s || !s->dev) return GE_FAIL;
+    if (dstsurf->textlocked) {
+        static int w;
+        if (!w++) d9log("blit to back buffer while its DC is held: skipped");
+        return GE_BADSTATE;
+    }
+    EnterCriticalSection(&r->cs);
+    LONGLONG t0 = prof_now();
+    IDirect3DTexture9 *t = surf_texture(src, s->dev);
+    if (!t) { LeaveCriticalSection(&r->cs); return GE_FAIL; }
+    unsigned long id = (unsigned long)(s - r->st);
+    set2d(r, id);
+    Saved sv;
+    overlay_begin(s, &sv, t, FALSE, use_ck && src->has_ck, linear);
+    float tw = (float)src->desc.width, th = (float)src->desc.height;
+    float x0 = dr->left - 0.5f, y0 = dr->top - 0.5f, x1 = dr->right - 0.5f, y1 = dr->bottom - 0.5f;
+    float u0 = sr->left / tw, v0 = sr->top / th, u1 = sr->right / tw, v1 = sr->bottom / th;
+    Vtx q[4] = {
+        {x0, y0, 0, 0, 0, 0, 0xffffffff, u0, v0}, {x1, y0, 0, 0, 0, 0, 0xffffffff, u1, v0},
+        {x0, y1, 0, 0, 0, 0, 0xffffffff, u0, v1}, {x1, y1, 0, 0, 0, 0, 0xffffffff, u1, v1},
+    };
+    static const uint16_t qi[6] = {0, 1, 2, 2, 1, 3};
+    draw_tris(s, qi, 6, q, 4);
+    overlay_end(s, &sv);
+    s->tex_bound = NULL;
+    prof_add(P_GPUBLIT, t0, (uint32_t)((dr->right - dr->left) * (dr->bottom - dr->top)));
+    LeaveCriticalSection(&r->cs);
+    return GE_OK;
+}
+
+long ras_fill_back(Surf *dstsurf, const RECT *r0, uint32_t argb)
+{
+    Ras *r = &g_ras;
+    for (int i = 0; i < MAX_SCREENS; i++) {
+        DevState *s = &r->st[i];
+        if (s->back != dstsurf || !s->dev) continue;
+        if (!r0) { IDirect3DDevice9_ColorFill(s->dev, dstsurf->d3dsurf, NULL, argb); return GE_OK; }
+        RECT rr = *r0;
+        if (rr.left < 0) rr.left = 0;
+        if (rr.top < 0) rr.top = 0;
+        if (rr.right > (LONG)s->bbw) rr.right = s->bbw;
+        if (rr.bottom > (LONG)s->bbh) rr.bottom = s->bbh;
+        if (rr.right > rr.left && rr.bottom > rr.top) IDirect3DDevice9_ColorFill(s->dev, dstsurf->d3dsurf, &rr, argb);
+        return GE_OK;
+    }
+    return GE_FAIL;
+}

@@ -1,0 +1,161 @@
+windows: 198 (990 s)  in-match: 194 (970 s)  menu/other: 4
+in-match span: 25s .. 991s
+in-match fps: mean 77.7  min 61.6  max 92.4
+
+==== IN MATCH: 75358 frames ====
+      total   avg/fr  peak/fr  method
+   95551064   1268.0   2216.9  DX7StdColorVertexArray[5] void DX7StdColorVertexArray::GetPoint(GE3DPoint &, unsigned long) const
+   84023376   1115.0   1809.1  DX7StdColorVertexArray[12] void DX7StdColorVertexArray::SetPoint(GE3DPoint const &, unsigned long)
+   47097062    625.0   1809.7  DX7StandardVertexArray[5] void DX7StandardVertexArray::GetPoint(GE3DPoint &, unsigned long) const
+   30983908    411.2    684.2  DX7TnLRasterizer[61] void DX7Rasterizer::SetTexture(GETexture *, unsigned long)
+   29456436    390.9    567.2  DX7StdColorVertexArray[13] void DX7StdColorVertexArray::SetTextureCoordinate(GETextureCoordinate const &, unsigned long)
+   22864365    303.4    677.4  DX7StdColorVertexArray[9] void DX7StdColorVertexArray::SetColor(GEColor const &, unsigned long)
+   17177702    227.9    343.3  DX7StdColorVertexArray[10] void DX7StdColorVertexArray::SetNormal(GEVector const &, unsigned long)
+   14949104    198.4   2824.6  DX7StdColorVertexArray[14] void DX7StdColorVertexArray::SetVertex(GEColor const &, GE3DPoint const &, GEVector const &, GETextureCoordina
+   14825004    196.7    311.2  DX7StdColorVertexArray[11] void DX7StdColorVertexArray::SetOpacity(float, unsigned long)
+   14217442    188.7    561.9  DX7PolygonArray[2] unsigned long DX7PolygonArray::GetVertexIndex1(unsigned long) const
+   14216767    188.7    561.9  DX7PolygonArray[3] unsigned long DX7PolygonArray::GetVertexIndex2(unsigned long) const
+   14216331    188.7    561.9  DX7PolygonArray[4] unsigned long DX7PolygonArray::GetVertexIndex3(unsigned long) const
+   13672252    181.4    343.4  DX7Surface[25] unsigned long DX7Surface::GetWidth(void) const
+   13244048    175.7    711.0  DX7TnLRasterizer[36] long DX7Rasterizer::RemoveLight(unsigned long, unsigned long)
+   12941282    171.7    339.0  DX7TnLRasterizer[75] long DX7Rasterizer::DrawModelHierarchy(GEModel *, unsigned long, float, bool)
+   12884580    171.0    302.7  DX7Surface[12] unsigned long DX7Surface::GetHeight(void) const
+   11735834    155.7    332.6  DX7TnLRasterizer[19] long DX7Rasterizer::Draw(GEModel *, unsigned long, float, bool)
+   11168033    148.2    303.0  DX7StandardVertexArray[8] unsigned long DX7StandardVertexArray::GetType(void) const
+    8535602    113.3    223.4  DX7TnLRasterizer[43] void DX7Rasterizer::SetBlending(unsigned long, unsigned long, unsigned long)
+    8187722    108.7    176.7  DX7TnLRasterizer[21] long DX7Rasterizer::Draw(GEBitmap *, unsigned long)
+    8153425    108.2    218.6  DX7TnLRasterizer[41] void DX7Rasterizer::SetAmbientIntensity(float, unsigned long)
+    7667660    101.7    213.7  DX7TnLRasterizer[64] void DX7Rasterizer::SetZBuffer(unsigned long, unsigned long)
+    7607298    100.9    114.3  DX7TnLRasterizer[80] long DX7Rasterizer::DrawTerrainMaterial(GEViewport *, std::vector<struct GETerrainMesh::GETMPolygon *, std::al
+    7463030     99.0    211.7  DX7TnLRasterizer[39] void DX7Rasterizer::SetAlphaTestingRefValue(float, unsigned long)
+    7132444     94.6    205.1  DX7TnLRasterizer[68] long DX7Rasterizer::UpdateLight(unsigned long, GELight &, unsigned long)
+    5847691     77.6    157.8  DX7StandardVertexArray[12] void DX7StandardVertexArray::SetPoint(GE3DPoint const &, unsigned long)
+    5245428     69.6    148.5  DX7StdColorVertexArray[8] unsigned long DX7StdColorVertexArray::GetType(void) const
+    4467668     59.3     99.4  DX7TnLRasterizer[11] GEVertexArray * DX7Rasterizer::CreateVertexArray(unsigned long, unsigned long)
+    4466242     59.3     99.4  DX7StdColorVertexArray[0] <scalar deleting destructor?>
+    1832044     24.3    122.8  DX7TnLRasterizer[17] long DX7Rasterizer::Draw(GERhombus *, unsigned long)
+    1764370     23.4    570.1  DX7StandardVertexArray[6] unsigned long DX7StandardVertexArray::GetSize(void) const
+    1731450     23.0     89.9  DX7TnLRasterizer[56] void DX7Rasterizer::SetLighting(unsigned long, unsigned long)
+    1716833     22.8    144.5  DX7TnLRasterizer[40] void DX7Rasterizer::SetAmbientColor(GEColor const &, unsigned long)
+    1655506     22.0     88.9  DX7TnLRasterizer[35] long DX7Rasterizer::RemoveAllLights(unsigned long)
+    1298625     17.2     31.0  DX7TnLRasterizer[45] void DX7Rasterizer::SetCulling(unsigned long)
+    1177612     15.6     91.4  DX7TnLRasterizer[51] void DX7Rasterizer::SetFog(unsigned long, unsigned long)
+    1152546     15.3     81.6  DX7TnLRasterizer[59] void DX7Rasterizer::SetShadingColorSource(unsigned long, unsigned long)
+    1014940     13.5     26.0  DX7TnLRasterizer[15] long DX7Rasterizer::Draw(GEText *, GERectangle const &, GESurface *)
+    1014940     13.5     26.0  DX7Surface[14] bool DX7Surface::GetIsTextLocked(void) const
+    1014940     13.5     26.0  DX7Surface[22] struct HDC__* DX7Surface::GetTextDC(void) const
+     913763     12.1     18.6  DX7TnLRasterizer[62] void DX7Rasterizer::SetViewport(GEViewport const &, unsigned long)
+     775995     10.3     28.0  DX7TnLRasterizer[65] void DX7Rasterizer::SetZCompare(unsigned long, unsigned long)
+     738418      9.8     76.2  DX7TnLRasterizer[20] long DX7Rasterizer::Draw(GELine *, unsigned long, unsigned long)
+     635111      8.4     68.4  DX7TnLRasterizer[2] long DX7Rasterizer::AddLight(GELight &, unsigned long, unsigned long &)
+     452638      6.0      6.6  DX7TnLRasterizer[52] void DX7Rasterizer::SetFogColor(GEColor const &, unsigned long)
+     452638      6.0      6.6  DX7TnLRasterizer[53] void DX7Rasterizer::SetFogRange(float, float, unsigned long)
+     452246      6.0      6.3  DX7TnLRasterizer[54] void DX7Rasterizer::SetFogType(unsigned long, unsigned long)
+     363580      4.8      6.9  DX7Surface[4] long DX7Surface::CopyTo(GESurface *, GERectangle &, GERectangle &, bool)
+     301236      4.0      4.0  DX7TnLRasterizer[32] bool DX7Rasterizer::GetCanModulateTextureAlpha(unsigned long)
+     278706      3.7    108.4  DX7StandardVertexArray[3] void DX7StandardVertexArray::GetNormal(GEVector &, unsigned long) const
+     225927      3.0      3.0  DX7TnLRasterizer[37] void DX7Rasterizer::SetAlphaTesting(unsigned long, unsigned long)
+     213954      2.8     13.0  DX7StdColorVertexArray[1] void DX7StdColorVertexArray::CopyFrom(GEVertexArray const &)
+     210195      2.8      3.0  DX7TnLRasterizer[7] long DX7Rasterizer::ClearZBuffer(float, GERectangle const &, unsigned long)
+     171572      2.3     70.0  DX7StandardVertexArray[13] void DX7StandardVertexArray::SetTextureCoordinate(GETextureCoordinate const &, unsigned long)
+     171211      2.3     70.0  DX7StandardVertexArray[10] void DX7StandardVertexArray::SetNormal(GEVector const &, unsigned long)
+     150618      2.0      2.0  DX7TnLRasterizer[24] long DX7Rasterizer::DrawSky(GEModel *, unsigned long, float, bool)
+     145996      1.9     28.2  DX7StdColorVertexArray[7] void DX7StdColorVertexArray::GetTextureCoordinate(GETextureCoordinate &, unsigned long) const
+     122125      1.6      8.5  DX7TnLRasterizer[13] long DX7Rasterizer::Draw(GEPolygonArray &, unsigned long, GEVertexArray &, unsigned long, GETexture *, unsigne
+      95543      1.3      1.4  DX7Screen[11] bool DX7Screen::GetIsFullScreen(void) const
+      77114      1.0      2.3  DX7Surface[26] long DX7Surface::Lock(void)
+
+==== MENU / LOADING: 2011 frames ====
+      total   avg/fr  peak/fr  method
+     482850    240.1    253.0  DX7StdColorVertexArray[12] void DX7StdColorVertexArray::SetPoint(GE3DPoint const &, unsigned long)
+     444244    220.9    229.0  DX7StdColorVertexArray[5] void DX7StdColorVertexArray::GetPoint(GE3DPoint &, unsigned long) const
+     352851    175.5    982.9  DX7StandardVertexArray[13] void DX7StandardVertexArray::SetTextureCoordinate(GETextureCoordinate const &, unsigned long)
+     347694    172.9    968.5  DX7StandardVertexArray[12] void DX7StandardVertexArray::SetPoint(GE3DPoint const &, unsigned long)
+     347598    172.8    968.2  DX7StandardVertexArray[10] void DX7StandardVertexArray::SetNormal(GEVector const &, unsigned long)
+     232750    115.7    117.4  DX7StdColorVertexArray[13] void DX7StdColorVertexArray::SetTextureCoordinate(GETextureCoordinate const &, unsigned long)
+     136562     67.9     71.4  DX7Surface[25] unsigned long DX7Surface::GetWidth(void) const
+     128546     63.9     87.0  DX7StdColorVertexArray[11] void DX7StdColorVertexArray::SetOpacity(float, unsigned long)
+     124492     61.9    346.8  DX7PolygonArray[7] void DX7PolygonArray::SetVertexIndex3(unsigned long, unsigned long)
+     124418     61.9    346.6  DX7PolygonArray[6] void DX7PolygonArray::SetVertexIndex2(unsigned long, unsigned long)
+     124346     61.8    346.4  DX7PolygonArray[5] void DX7PolygonArray::SetVertexIndex1(unsigned long, unsigned long)
+     117948     58.7     60.7  DX7Surface[12] unsigned long DX7Surface::GetHeight(void) const
+      63123     31.4     43.8  DX7TnLRasterizer[61] void DX7Rasterizer::SetTexture(GETexture *, unsigned long)
+      52196     26.0     28.0  DX7TnLRasterizer[21] long DX7Rasterizer::Draw(GEBitmap *, unsigned long)
+      44270     22.0     66.0  DX7StdColorVertexArray[9] void DX7StdColorVertexArray::SetColor(GEColor const &, unsigned long)
+      25706     12.8     25.8  DX7StdColorVertexArray[10] void DX7StdColorVertexArray::SetNormal(GEVector const &, unsigned long)
+      18224      9.1     15.6  DX7TnLRasterizer[15] long DX7Rasterizer::Draw(GEText *, GERectangle const &, GESurface *)
+      18224      9.1     15.6  DX7Surface[14] bool DX7Surface::GetIsTextLocked(void) const
+      18223      9.1     15.6  DX7Surface[22] struct HDC__* DX7Surface::GetTextDC(void) const
+      14188      7.1     39.5  DX7StandardVertexArray[5] void DX7StandardVertexArray::GetPoint(GE3DPoint &, unsigned long) const
+      11994      6.0     33.4  DX7StandardVertexArray[7] void DX7StandardVertexArray::GetTextureCoordinate(GETextureCoordinate &, unsigned long) const
+      10764      5.4     30.0  DX7StandardVertexArray[3] void DX7StandardVertexArray::GetNormal(GEVector &, unsigned long) const
+      10658      5.3     12.8  DX7TnLRasterizer[11] GEVertexArray * DX7Rasterizer::CreateVertexArray(unsigned long, unsigned long)
+       8868      4.4     20.4  DX7TnLRasterizer[20] long DX7Rasterizer::Draw(GELine *, unsigned long, unsigned long)
+       8286      4.1      7.5  DX7StdColorVertexArray[0] <scalar deleting destructor?>
+
+==== slots called at least once: 141/184; never called: 43 ====
+  DX7TnLRasterizer[1] virtual long DX7Rasterizer::ActivateRenderingSurface(unsigned long, GETextureManager *, GEWindow *, unsigned long, unsig
+  DX7TnLRasterizer[5] virtual bool DX7Rasterizer::CanDoCurrentState(GETexture *, unsigned long)
+  DX7TnLRasterizer[6] virtual long DX7Rasterizer::Clear(GEColor const &, GERectangle const &, unsigned long)
+  DX7TnLRasterizer[8] virtual GEMovie * DX7Rasterizer::CreateMovie(FSFileSpec const &, unsigned long, GERectangle const &, bool)
+  DX7TnLRasterizer[9] virtual GEMovie * DX7Rasterizer::CreateMovie(FSFileSpec const &, unsigned long)
+  DX7TnLRasterizer[16] virtual long DX7Rasterizer::Draw(GEText *, GESurface *)
+  DX7TnLRasterizer[18] virtual long DX7Rasterizer::Draw(GEPoint *, unsigned long, unsigned long)
+  DX7TnLRasterizer[22] virtual long DX7Rasterizer::Draw3DLine(std::vector<struct std::pair<GE3DPoint, float>, std::allocator<struct std::pair<G
+  DX7TnLRasterizer[25] virtual long DX7Rasterizer::DrawTerrainGrid(GETerrainMesh &, unsigned long, bool)
+  DX7TnLRasterizer[26] virtual long DX7Rasterizer::DrawTerrainHighlight(GETerrainMesh &, U2DRectangle<long> const &, unsigned long, bool, GECol
+  DX7TnLRasterizer[29] virtual long DX7Rasterizer::GetAvailableVideoMemory(unsigned long, unsigned long &)
+  DX7TnLRasterizer[31] virtual unsigned long DX7Rasterizer::GetCaps(unsigned long, unsigned long)
+  DX7TnLRasterizer[46] virtual void DX7Rasterizer::SetDebugColor(GEColor const &)
+  DX7TnLRasterizer[47] virtual void DX7Rasterizer::SetDisplayNoTextureMode(bool, unsigned long)
+  DX7TnLRasterizer[48] virtual void DX7Rasterizer::SetDisplayOverdrawMode(bool, unsigned long)
+  DX7TnLRasterizer[55] virtual void DX7Rasterizer::SetFogValue(float, unsigned long)
+  DX7TnLRasterizer[69] <unnamed 134c>
+  DX7TnLRasterizer[73] virtual long DX7Rasterizer::CreateTextureHandle(GETexture *)
+  DX7TnLRasterizer[76] virtual long DX7Rasterizer::CreateTextureHandle(GETexture *)
+  DX7Screen[6] virtual bool DX7Screen::GetCanMagFilterSurfaces(void) const
+  DX7Screen[7] virtual bool DX7Screen::GetCanMinFilterSurfaces(void) const
+  DX7Screen[15] virtual bool DX7Screen::GetSharesPrimary(void)
+  DX7Screen[17] virtual long DX7Screen::RestoreAllSurfaces(void)
+  DX7Screen[18] virtual long DX7Screen::SetMode(unsigned long)
+  DX7Surface[6] virtual long DX7Surface::DetachSurface(unsigned long)
+  DX7Surface[23] virtual GEColor const & DX7Surface::GetTransparencyColor(void) const
+  DX7Surface[27] virtual long DX7Surface::RestoreSurface(void)
+  DX7StandardVertexArray[1] virtual void DX7StandardVertexArray::CopyFrom(GEVertexArray const &)
+  DX7StandardVertexArray[2] virtual void DX7StandardVertexArray::GetColor(GEColor &, unsigned long) const
+  DX7StandardVertexArray[4] virtual float DX7StandardVertexArray::GetOpacity(unsigned long) const
+  DX7StandardVertexArray[9] virtual void DX7StandardVertexArray::SetColor(GEColor const &, unsigned long)
+  DX7StandardVertexArray[14] virtual void DX7StandardVertexArray::SetVertex(GEColor const &, GE3DPoint const &, GEVector const &, GETextureCoordinate
+  DX7StdColorVertexArray[3] virtual void DX7StdColorVertexArray::GetNormal(GEVector &, unsigned long) const
+  DX7StdColorVertexArray[6] virtual unsigned long DX7StandardVertexArray::GetSize(void) const
+  DX7PolygonArray[1] virtual unsigned long DX7PolygonArray::GetSize(void) const
+  DX7Movie[0] <unnamed 2285>
+  DX7Movie[1] virtual UString DX7Movie::GetFilename(void) const
+  DX7Movie[2] virtual bool DX7Movie::GetIsLooping(void) const
+  DX7Movie[3] virtual bool DX7Movie::GetIsPlaying(void) const
+  DX7Movie[4] virtual bool DX7Movie::GetIsReady(void) const
+  DX7Movie[5] virtual bool DX7Movie::GetJustStarted(void) const
+  DX7Movie[6] virtual long DX7Movie::RenderFrame(void)
+  DX7Movie[7] virtual void DX7Movie::Stop(void)
+
+==== first calls after match start ====
+     20.4s DX7StdColorVertexArray[2] void DX7StdColorVertexArray::GetColor(GEColor &, unsigned long) const
+     21.1s DX7TnLRasterizer[2] long DX7Rasterizer::AddLight(GELight &, unsigned long, unsigned long &)
+     21.1s DX7TnLRasterizer[68] long DX7Rasterizer::UpdateLight(unsigned long, GELight &, unsigned long)
+     21.1s DX7TnLRasterizer[34] void DX7Rasterizer::Light(GETerrainMesh &, unsigned long)
+     21.1s DX7TnLRasterizer[67] void DX7Rasterizer::TransformToCamera(GETerrainMesh &, GEViewport &, float, bool, bool)
+     21.1s DX7StdColorVertexArray[4] float DX7StdColorVertexArray::GetOpacity(unsigned long) const
+     21.1s DX7TnLRasterizer[53] void DX7Rasterizer::SetFogRange(float, float, unsigned long)
+     21.1s DX7TnLRasterizer[24] long DX7Rasterizer::DrawSky(GEModel *, unsigned long, float, bool)
+     21.1s DX7TnLRasterizer[19] long DX7Rasterizer::Draw(GEModel *, unsigned long, float, bool)
+     21.1s DX7TnLRasterizer[75] long DX7Rasterizer::DrawModelHierarchy(GEModel *, unsigned long, float, bool)
+     21.1s DX7StdColorVertexArray[8] unsigned long DX7StdColorVertexArray::GetType(void) const
+     21.1s DX7TnLRasterizer[14] long DX7Rasterizer::Draw(GETerrainMesh &, unsigned long, bool)
+     21.1s DX7TnLRasterizer[80] long DX7Rasterizer::DrawTerrainMaterial(GEViewport *, std::vector<struct GETerrainMesh::GETMPolygon *, std::al
+     21.1s DX7TnLRasterizer[32] bool DX7Rasterizer::GetCanModulateTextureAlpha(unsigned long)
+     21.1s DX7StandardVertexArray[8] unsigned long DX7StandardVertexArray::GetType(void) const
+     21.1s DX7TnLRasterizer[27] long DX7Rasterizer::DrawWater(GETerrainMesh &, unsigned long, bool)
+     21.1s DX7StdColorVertexArray[14] void DX7StdColorVertexArray::SetVertex(GEColor const &, GE3DPoint const &, GEVector const &, GETextureCoordina
+     21.1s DX7TnLRasterizer[13] long DX7Rasterizer::Draw(GEPolygonArray &, unsigned long, GEVertexArray &, unsigned long, GETexture *, unsigne
+     21.4s DX7StandardVertexArray[6] unsigned long DX7StandardVertexArray::GetSize(void) const
+    213.1s DX7TnLRasterizer[23] long DX7Rasterizer::DrawGridLines(GETerrainMesh &, std::vector<struct std::pair<U2DPoint<long>, U2DPoint<long>

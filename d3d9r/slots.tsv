@@ -1,0 +1,184 @@
+DX7TnLRasterizer	0	24	virtual long DX7Rasterizer::ActivateScreen(unsigned long, GETextureManager *, GEWindow *, unsigned long, bool, unsigned long)
+DX7TnLRasterizer	1	20	virtual long DX7Rasterizer::ActivateRenderingSurface(unsigned long, GETextureManager *, GEWindow *, unsigned long, unsigned long)
+DX7TnLRasterizer	2	12	virtual long DX7Rasterizer::AddLight(GELight &, unsigned long, unsigned long &)
+DX7TnLRasterizer	3	4	virtual long DX7Rasterizer::AddValidScreen(GEScreen *)
+DX7TnLRasterizer	4	8	virtual long DX7Rasterizer::BeginScene(GESurface *, unsigned long)
+DX7TnLRasterizer	5	8	virtual bool DX7Rasterizer::CanDoCurrentState(GETexture *, unsigned long)
+DX7TnLRasterizer	6	12	virtual long DX7Rasterizer::Clear(GEColor const &, GERectangle const &, unsigned long)
+DX7TnLRasterizer	7	12	virtual long DX7Rasterizer::ClearZBuffer(float, GERectangle const &, unsigned long)
+DX7TnLRasterizer	8	16	virtual GEMovie * DX7Rasterizer::CreateMovie(FSFileSpec const &, unsigned long, GERectangle const &, bool)
+DX7TnLRasterizer	9	8	virtual GEMovie * DX7Rasterizer::CreateMovie(FSFileSpec const &, unsigned long)
+DX7TnLRasterizer	10	4	virtual GEPolygonArray * DX7Rasterizer::CreatePolygonArray(unsigned long)
+DX7TnLRasterizer	11	8	virtual GEVertexArray * DX7Rasterizer::CreateVertexArray(unsigned long, unsigned long)
+DX7TnLRasterizer	12	0	virtual long DX7Rasterizer::Deactivate(void)
+DX7TnLRasterizer	13	28	virtual long DX7Rasterizer::Draw(GEPolygonArray &, unsigned long, GEVertexArray &, unsigned long, GETexture *, unsigned long, bool)
+DX7TnLRasterizer	14	12	virtual long DX7Rasterizer::Draw(GETerrainMesh &, unsigned long, bool)
+DX7TnLRasterizer	15	12	virtual long DX7Rasterizer::Draw(GEText *, GERectangle const &, GESurface *)
+DX7TnLRasterizer	16	8	virtual long DX7Rasterizer::Draw(GEText *, GESurface *)
+DX7TnLRasterizer	17	8	virtual long DX7Rasterizer::Draw(GERhombus *, unsigned long)
+DX7TnLRasterizer	18	12	virtual long DX7Rasterizer::Draw(GEPoint *, unsigned long, unsigned long)
+DX7TnLRasterizer	19	16	virtual long DX7Rasterizer::Draw(GEModel *, unsigned long, float, bool)
+DX7TnLRasterizer	20	12	virtual long DX7Rasterizer::Draw(GELine *, unsigned long, unsigned long)
+DX7TnLRasterizer	21	8	virtual long DX7Rasterizer::Draw(GEBitmap *, unsigned long)
+DX7TnLRasterizer	22	20	virtual long DX7Rasterizer::Draw3DLine(std::vector<struct std::pair<GE3DPoint, float>, std::allocator<struct std::pair<GE3DPoint, float>>> &, GETexture *, float, unsigned long, bool)
+DX7TnLRasterizer	23	24	virtual long DX7Rasterizer::DrawGridLines(GETerrainMesh &, std::vector<struct std::pair<U2DPoint<long>, U2DPoint<long>>, std::allocator<struct std::pair<U2DPoint<long>, U2DPoint<long>>>> &, GETexture *, float, unsigned long, bool)
+DX7TnLRasterizer	24	16	virtual long DX7Rasterizer::DrawSky(GEModel *, unsigned long, float, bool)
+DX7TnLRasterizer	25	12	virtual long DX7Rasterizer::DrawTerrainGrid(GETerrainMesh &, unsigned long, bool)
+DX7TnLRasterizer	26	24	virtual long DX7Rasterizer::DrawTerrainHighlight(GETerrainMesh &, U2DRectangle<long> const &, unsigned long, bool, GEColor const &, float)
+DX7TnLRasterizer	27	12	virtual long DX7Rasterizer::DrawWater(GETerrainMesh &, unsigned long, bool)
+DX7TnLRasterizer	28	4	virtual long DX7Rasterizer::EndScene(unsigned long)
+DX7TnLRasterizer	29	8	virtual long DX7Rasterizer::GetAvailableVideoMemory(unsigned long, unsigned long &)
+DX7TnLRasterizer	30	8	virtual long DX7Rasterizer::GetTotalVideoMemory(unsigned long, unsigned long &)
+DX7TnLRasterizer	31	8	virtual unsigned long DX7Rasterizer::GetCaps(unsigned long, unsigned long)
+DX7TnLRasterizer	32	4	virtual bool DX7Rasterizer::GetCanModulateTextureAlpha(unsigned long)
+DX7TnLRasterizer	33	4	virtual bool DX7Rasterizer::GetDirtyRectangleSupport(unsigned long)
+DX7TnLRasterizer	34	8	virtual void DX7Rasterizer::Light(GETerrainMesh &, unsigned long)
+DX7TnLRasterizer	35	4	virtual long DX7Rasterizer::RemoveAllLights(unsigned long)
+DX7TnLRasterizer	36	8	virtual long DX7Rasterizer::RemoveLight(unsigned long, unsigned long)
+DX7TnLRasterizer	37	8	virtual void DX7Rasterizer::SetAlphaTesting(unsigned long, unsigned long)
+DX7TnLRasterizer	38	8	virtual void DX7Rasterizer::SetAlphaTestingCompareState(unsigned long, unsigned long)
+DX7TnLRasterizer	39	8	virtual void DX7Rasterizer::SetAlphaTestingRefValue(float, unsigned long)
+DX7TnLRasterizer	40	8	virtual void DX7Rasterizer::SetAmbientColor(GEColor const &, unsigned long)
+DX7TnLRasterizer	41	8	virtual void DX7Rasterizer::SetAmbientIntensity(float, unsigned long)
+DX7TnLRasterizer	42	8	virtual void DX7Rasterizer::SetAntiAliasing(unsigned long, unsigned long)
+DX7TnLRasterizer	43	12	virtual void DX7Rasterizer::SetBlending(unsigned long, unsigned long, unsigned long)
+DX7TnLRasterizer	44	8	virtual void DX7Rasterizer::SetColorKeying(unsigned long, unsigned long)
+DX7TnLRasterizer	45	4	virtual void DX7Rasterizer::SetCulling(unsigned long)
+DX7TnLRasterizer	46	4	virtual void DX7Rasterizer::SetDebugColor(GEColor const &)
+DX7TnLRasterizer	47	8	virtual void DX7Rasterizer::SetDisplayNoTextureMode(bool, unsigned long)
+DX7TnLRasterizer	48	8	virtual void DX7Rasterizer::SetDisplayOverdrawMode(bool, unsigned long)
+DX7TnLRasterizer	49	8	virtual void DX7Rasterizer::SetDithering(unsigned long, unsigned long)
+DX7TnLRasterizer	50	8	virtual void DX7Rasterizer::SetDrawStyle(unsigned long, unsigned long)
+DX7TnLRasterizer	51	8	virtual void DX7Rasterizer::SetFog(unsigned long, unsigned long)
+DX7TnLRasterizer	52	8	virtual void DX7Rasterizer::SetFogColor(GEColor const &, unsigned long)
+DX7TnLRasterizer	53	12	virtual void DX7Rasterizer::SetFogRange(float, float, unsigned long)
+DX7TnLRasterizer	54	8	virtual void DX7Rasterizer::SetFogType(unsigned long, unsigned long)
+DX7TnLRasterizer	55	8	virtual void DX7Rasterizer::SetFogValue(float, unsigned long)
+DX7TnLRasterizer	56	8	virtual void DX7Rasterizer::SetLighting(unsigned long, unsigned long)
+DX7TnLRasterizer	57	import:?SetProjectionMode@GERasterizer@@UAEXKK@Z	(inherited) virtual void GERasterizer::SetProjectionMode(unsigned long, unsigned long)
+DX7TnLRasterizer	58	8	virtual void DX7Rasterizer::SetShading(unsigned long, unsigned long)
+DX7TnLRasterizer	59	8	virtual void DX7Rasterizer::SetShadingColorSource(unsigned long, unsigned long)
+DX7TnLRasterizer	60	8	virtual void DX7Rasterizer::SetSpecular(unsigned long, unsigned long)
+DX7TnLRasterizer	61	8	virtual void DX7Rasterizer::SetTexture(GETexture *, unsigned long)
+DX7TnLRasterizer	62	8	virtual void DX7Rasterizer::SetViewport(GEViewport const &, unsigned long)
+DX7TnLRasterizer	63	8	virtual void DX7Rasterizer::SetWaitForVSync(bool, unsigned long)
+DX7TnLRasterizer	64	8	virtual void DX7Rasterizer::SetZBuffer(unsigned long, unsigned long)
+DX7TnLRasterizer	65	8	virtual void DX7Rasterizer::SetZCompare(unsigned long, unsigned long)
+DX7TnLRasterizer	66	4	virtual long DX7Rasterizer::ShowScene(unsigned long)
+DX7TnLRasterizer	67	20	virtual void DX7Rasterizer::TransformToCamera(GETerrainMesh &, GEViewport &, float, bool, bool)
+DX7TnLRasterizer	68	12	virtual long DX7Rasterizer::UpdateLight(unsigned long, GELight &, unsigned long)
+DX7TnLRasterizer	69	4	<unnamed 134c>
+DX7TnLRasterizer	70	0	virtual long DX7Rasterizer::ActivateRasterizer(void)
+DX7TnLRasterizer	71	20	virtual long DX7TnLRasterizer::ActivateTheScreen(unsigned long, GESurface *, GESurface *, GETextureManager *, GEWindow *)
+DX7TnLRasterizer	72	4	virtual long DX7Rasterizer::CreateTextureHandle(GETexture *)
+DX7TnLRasterizer	73	4	virtual long DX7Rasterizer::CreateTextureHandle(GETexture *)
+DX7TnLRasterizer	74	4	virtual void DX7Rasterizer::DestroyTextureHandle(GETexture *)
+DX7TnLRasterizer	75	16	virtual long DX7Rasterizer::DrawModelHierarchy(GEModel *, unsigned long, float, bool)
+DX7TnLRasterizer	76	4	virtual long DX7Rasterizer::CreateTextureHandle(GETexture *)
+DX7TnLRasterizer	77	8	virtual void DX7Rasterizer::SetRenderTarget(GESurface *, unsigned long)
+DX7TnLRasterizer	78	4	virtual bool DX7TnLRasterizer::GetIsScreenValid(DX7Screen *)
+DX7TnLRasterizer	79	4	virtual long DX7TnLRasterizer::CreateVertexBuffers(unsigned long)
+DX7TnLRasterizer	80	12	virtual long DX7Rasterizer::DrawTerrainMaterial(GEViewport *, std::vector<struct GETerrainMesh::GETMPolygon *, std::allocator<struct GETerrainMesh::GETMPolygon *>> &, unsigned long)
+DX7TnLRasterizer	81	12	virtual long DX7Rasterizer::GetVideoMemory(unsigned long, unsigned long &, unsigned long &)
+DX7Screen	0	8	virtual long DX7Screen::Capture(GEWindow const *, bool)
+DX7Screen	1	8	virtual long DX7Screen::CreateSurface(struct GESurfaceDescription &, GESurface **)
+DX7Screen	2	32	virtual long DX7Screen::CreateAWindow(GE2DPoint const &, unsigned long, unsigned long, UString &, UString &, GEWindow *&, unsigned long, GEWindow *)
+DX7Screen	3	0	virtual bool DX7Screen::Get32BitDeviceSupport(void)
+DX7Screen	4	0	virtual bool DX7Screen::Get32BitTextureSupport(void)
+DX7Screen	5	0	virtual bool DX7Screen::GetAttachedToDesktop(void) const
+DX7Screen	6	0	virtual bool DX7Screen::GetCanMagFilterSurfaces(void) const
+DX7Screen	7	0	virtual bool DX7Screen::GetCanMinFilterSurfaces(void) const
+DX7Screen	8	0	virtual struct GEVideoMode const & DX7Screen::GetCurrentMode(void) const
+DX7Screen	9	0	virtual unsigned long DX7Screen::GetCurrentModeIndex(void) const
+DX7Screen	10	0	virtual GERectangle const & DX7Screen::GetDesktopRectangle(void)
+DX7Screen	11	0	virtual bool DX7Screen::GetIsFullScreen(void) const
+DX7Screen	12	4	virtual struct GEVideoMode const & DX7Screen::GetMode(unsigned long) const
+DX7Screen	13	0	virtual unsigned long DX7Screen::GetModeCount(void) const
+DX7Screen	14	0	virtual UString const & DX7Screen::GetName(void) const
+DX7Screen	15	0	virtual bool DX7Screen::GetSharesPrimary(void)
+DX7Screen	16	4	virtual long DX7Screen::Release(GEWindow const *)
+DX7Screen	17	0	virtual long DX7Screen::RestoreAllSurfaces(void)
+DX7Screen	18	4	virtual long DX7Screen::SetMode(unsigned long)
+DX7Screen	19	4	<unnamed 152d>
+DX7Surface	0	4	<unnamed 16cb>
+DX7Surface	1	4	virtual long DX7Surface::AttachSurface(GESurface *)
+DX7Surface	2	12	virtual long DX7Surface::Clear(GERectangle &, GEColor &, float)
+DX7Surface	3	8	virtual long DX7Surface::Clear(GEColor &, float)
+DX7Surface	4	16	virtual long DX7Surface::CopyTo(GESurface *, GERectangle &, GERectangle &, bool)
+DX7Surface	5	12	virtual long DX7Surface::CopyWithFilter(GESurface *, GERectangle &, GERectangle &)
+DX7Surface	6	4	virtual long DX7Surface::DetachSurface(unsigned long)
+DX7Surface	7	4	virtual long DX7Surface::Flip(bool)
+DX7Surface	8	0	virtual unsigned long DX7Surface::GetAllocatedSize(void)
+DX7Surface	9	4	virtual GESurface * DX7Surface::GetAttachedSurface(unsigned long)
+DX7Surface	10	0	virtual unsigned long DX7Surface::GetAttachedSurfaceCount(void)
+DX7Surface	11	0	virtual unsigned long DX7Surface::GetBytesPerRow(void) const
+DX7Surface	12	0	virtual unsigned long DX7Surface::GetHeight(void) const
+DX7Surface	13	0	virtual bool DX7Surface::GetIs3DRenderable(void) const
+DX7Surface	14	0	virtual bool DX7Surface::GetIsTextLocked(void) const
+DX7Surface	15	0	virtual bool DX7Surface::GetIsTransparencyEnabled(void) const
+DX7Surface	16	0	virtual unsigned char * DX7Surface::GetMemoryAddress(void) const
+DX7Surface	17	0	virtual GEScreen * DX7Surface::GetParentScreen(void) const
+DX7Surface	18	0	virtual unsigned long DX7Surface::GetPixelFormat(void) const
+DX7Surface	19	0	virtual unsigned long DX7Surface::GetPixelDepth(void) const
+DX7Surface	20	0	virtual unsigned long DX7Surface::GetSurfaceVolatility(void) const
+DX7Surface	21	0	virtual struct GESurfaceDescription const & DX7Surface::GetSurfaceDescription(void) const
+DX7Surface	22	0	virtual struct HDC__* DX7Surface::GetTextDC(void) const
+DX7Surface	23	0	virtual GEColor const & DX7Surface::GetTransparencyColor(void) const
+DX7Surface	24	0	virtual unsigned long DX7Surface::GetType(void) const
+DX7Surface	25	0	virtual unsigned long DX7Surface::GetWidth(void) const
+DX7Surface	26	0	virtual long DX7Surface::Lock(void)
+DX7Surface	27	0	virtual long DX7Surface::RestoreSurface(void)
+DX7Surface	28	4	virtual void DX7Surface::SetTransparencyColor(GEColor &)
+DX7Surface	29	0	virtual long DX7Surface::TextLock(void)
+DX7Surface	30	0	virtual long DX7Surface::TextUnlock(void)
+DX7Surface	31	0	virtual long DX7Surface::Unlock(void)
+DX7StandardVertexArray	0	4	<unnamed 3a28>
+DX7StandardVertexArray	1	4	virtual void DX7StandardVertexArray::CopyFrom(GEVertexArray const &)
+DX7StandardVertexArray	2	8	virtual void DX7StandardVertexArray::GetColor(GEColor &, unsigned long) const
+DX7StandardVertexArray	3	8	virtual void DX7StandardVertexArray::GetNormal(GEVector &, unsigned long) const
+DX7StandardVertexArray	4	4	virtual float DX7StandardVertexArray::GetOpacity(unsigned long) const
+DX7StandardVertexArray	5	8	virtual void DX7StandardVertexArray::GetPoint(GE3DPoint &, unsigned long) const
+DX7StandardVertexArray	6	0	virtual unsigned long DX7StandardVertexArray::GetSize(void) const
+DX7StandardVertexArray	7	8	virtual void DX7StandardVertexArray::GetTextureCoordinate(GETextureCoordinate &, unsigned long) const
+DX7StandardVertexArray	8	0	virtual unsigned long DX7StandardVertexArray::GetType(void) const
+DX7StandardVertexArray	9	8	virtual void DX7StandardVertexArray::SetColor(GEColor const &, unsigned long)
+DX7StandardVertexArray	10	8	virtual void DX7StandardVertexArray::SetNormal(GEVector const &, unsigned long)
+DX7StandardVertexArray	11	8	virtual void DX7StandardVertexArray::SetColor(GEColor const &, unsigned long)
+DX7StandardVertexArray	12	8	virtual void DX7StandardVertexArray::SetPoint(GE3DPoint const &, unsigned long)
+DX7StandardVertexArray	13	8	virtual void DX7StandardVertexArray::SetTextureCoordinate(GETextureCoordinate const &, unsigned long)
+DX7StandardVertexArray	14	24	virtual void DX7StandardVertexArray::SetVertex(GEColor const &, GE3DPoint const &, GEVector const &, GETextureCoordinate const &, float, unsigned long
+DX7StandardVertexArray	15	0	virtual unsigned long DX7StandardVertexArray::SizeOf(void) const
+DX7StdColorVertexArray	0	4	<unnamed 11f3>
+DX7StdColorVertexArray	1	4	virtual void DX7StdColorVertexArray::CopyFrom(GEVertexArray const &)
+DX7StdColorVertexArray	2	8	virtual void DX7StdColorVertexArray::GetColor(GEColor &, unsigned long) const
+DX7StdColorVertexArray	3	8	virtual void DX7StdColorVertexArray::GetNormal(GEVector &, unsigned long) const
+DX7StdColorVertexArray	4	4	virtual float DX7StdColorVertexArray::GetOpacity(unsigned long) const
+DX7StdColorVertexArray	5	8	virtual void DX7StdColorVertexArray::GetPoint(GE3DPoint &, unsigned long) const
+DX7StdColorVertexArray	6	0	virtual unsigned long DX7StandardVertexArray::GetSize(void) const
+DX7StdColorVertexArray	7	8	virtual void DX7StdColorVertexArray::GetTextureCoordinate(GETextureCoordinate &, unsigned long) const
+DX7StdColorVertexArray	8	0	virtual unsigned long DX7StdColorVertexArray::GetType(void) const
+DX7StdColorVertexArray	9	8	virtual void DX7StdColorVertexArray::SetColor(GEColor const &, unsigned long)
+DX7StdColorVertexArray	10	8	virtual void DX7StdColorVertexArray::SetNormal(GEVector const &, unsigned long)
+DX7StdColorVertexArray	11	8	virtual void DX7StdColorVertexArray::SetOpacity(float, unsigned long)
+DX7StdColorVertexArray	12	8	virtual void DX7StdColorVertexArray::SetPoint(GE3DPoint const &, unsigned long)
+DX7StdColorVertexArray	13	8	virtual void DX7StdColorVertexArray::SetTextureCoordinate(GETextureCoordinate const &, unsigned long)
+DX7StdColorVertexArray	14	24	virtual void DX7StdColorVertexArray::SetVertex(GEColor const &, GE3DPoint const &, GEVector const &, GETextureCoordinate const &, float, unsigned long
+DX7StdColorVertexArray	15	0	virtual unsigned long DX7StdColorVertexArray::SizeOf(void) const
+DX7PolygonArray	0	4	<unnamed 2a20>
+DX7PolygonArray	1	0	virtual unsigned long DX7PolygonArray::GetSize(void) const
+DX7PolygonArray	2	4	virtual unsigned long DX7PolygonArray::GetVertexIndex1(unsigned long) const
+DX7PolygonArray	3	4	virtual unsigned long DX7PolygonArray::GetVertexIndex2(unsigned long) const
+DX7PolygonArray	4	4	virtual unsigned long DX7PolygonArray::GetVertexIndex3(unsigned long) const
+DX7PolygonArray	5	8	virtual void DX7PolygonArray::SetVertexIndex1(unsigned long, unsigned long)
+DX7PolygonArray	6	8	virtual void DX7PolygonArray::SetVertexIndex2(unsigned long, unsigned long)
+DX7PolygonArray	7	8	virtual void DX7PolygonArray::SetVertexIndex3(unsigned long, unsigned long)
+DX7PolygonArray	8	16	virtual void DX7PolygonArray::SetVertexIndices(unsigned long, unsigned long, unsigned long, unsigned long)
+DX7PolygonArray	9	0	virtual unsigned long DX7PolygonArray::SizeOf(void) const
+DX7Movie	0	4	<unnamed 2285>
+DX7Movie	1	4	virtual UString DX7Movie::GetFilename(void) const
+DX7Movie	2	0	virtual bool DX7Movie::GetIsLooping(void) const
+DX7Movie	3	0	virtual bool DX7Movie::GetIsPlaying(void) const
+DX7Movie	4	0	virtual bool DX7Movie::GetIsReady(void) const
+DX7Movie	5	0	virtual bool DX7Movie::GetJustStarted(void) const
+DX7Movie	6	0	virtual long DX7Movie::RenderFrame(void)
+DX7Movie	7	0	virtual void DX7Movie::Stop(void)

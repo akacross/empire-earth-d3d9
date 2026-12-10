@@ -1,0 +1,6 @@
+LIBRARY DX7HRTnLLogger.dll
+EXPORTS
+    PIMGetName
+    PIMGetType
+    PIMIsValid
+    RPIMGetRasterizer

@@ -1,0 +1,29 @@
+DX7TnLRasterizer         3 AddValidScreen               -> GERasterizer::AddValidScreen
+DX7TnLRasterizer        12 Deactivate                   -> GERasterizer::Deactivate
+DX7TnLRasterizer        37 SetAlphaTesting              -> GERasterizer::SetAlphaTesting
+DX7TnLRasterizer        38 SetAlphaTestingCompareState  -> GERasterizer::SetAlphaTestingCompareState
+DX7TnLRasterizer        39 SetAlphaTestingRefValue      -> GERasterizer::SetAlphaTestingRefValue
+DX7TnLRasterizer        42 SetAntiAliasing              -> GERasterizer::SetAntiAliasing
+DX7TnLRasterizer        43 SetBlending                  -> GERasterizer::SetBlending
+DX7TnLRasterizer        44 SetColorKeying               -> GERasterizer::SetColorKeying
+DX7TnLRasterizer        45 SetCulling                   -> GERasterizer::SetCulling
+DX7TnLRasterizer        47 SetDisplayNoTextureMode      -> GERasterizer::SetDisplayNoTextureMode
+DX7TnLRasterizer        48 SetDisplayOverdrawMode       -> GERasterizer::SetDisplayOverdrawMode
+DX7TnLRasterizer        49 SetDithering                 -> GERasterizer::SetDithering
+DX7TnLRasterizer        50 SetDrawStyle                 -> GERasterizer::SetDrawStyle
+DX7TnLRasterizer        51 SetFog                       -> GERasterizer::SetFog
+DX7TnLRasterizer        52 SetFogColor                  -> GERasterizer::SetFogColor
+DX7TnLRasterizer        53 SetFogRange                  -> GERasterizer::SetFogRange
+DX7TnLRasterizer        54 SetFogType                   -> GERasterizer::SetFogType
+DX7TnLRasterizer        55 SetFogValue                  -> GERasterizer::SetFogValue
+DX7TnLRasterizer        56 SetLighting                  -> GERasterizer::SetLighting
+DX7TnLRasterizer        57                              -> GERasterizer::SetProjectionMode
+DX7TnLRasterizer        58 SetShading                   -> GERasterizer::SetShading
+DX7TnLRasterizer        59 SetShadingColorSource        -> GERasterizer::SetShadingColorSource
+DX7TnLRasterizer        60 SetSpecular                  -> GERasterizer::SetSpecular
+DX7TnLRasterizer        62 SetViewport                  -> GERasterizer::SetViewport
+DX7TnLRasterizer        63 SetWaitForVSync              -> GERasterizer::SetWaitForVSync
+DX7TnLRasterizer        64 SetZBuffer                   -> GERasterizer::SetZBuffer
+DX7TnLRasterizer        65 SetZCompare                  -> GERasterizer::SetZCompare
+DX7TnLRasterizer        75 DrawModelHierarchy           -> GERasterizer::IsPerspectiveModelVisible, GERasterizer::IsOrthographicModelVisible, GERasterizer::GetPixelSize
+DX7TnLRasterizer        78 GetIsScreenValid             -> GERasterizer::SetProjectionMode
