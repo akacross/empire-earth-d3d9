@@ -157,50 +157,32 @@ static GESurfDesc mkdesc(uint32_t type, uint32_t fmt, uint32_t w, uint32_t h, ui
     return d;
 }
 
-/* ActivateScreen(id, texmgr, window, backbuffers, zbuffer, zfmt) */
-long TC SLOT(ras, 0)(void *self, unsigned long id, void *texmgr, GEWindow *win, unsigned long bbcount,
-                     unsigned char zbuf, unsigned long zfmt)
+/* device creation shared by ActivateScreen and ActivateRenderingSurface (DX7 did it in slot 71) */
+static long create_dev(Ras *r, unsigned long id, Screen *sc, int zbuf, int vsync)
 {
-    GEScreenRecord *rc = rec(R, id);
-    DevState *s = dst(R, id);
-    Screen *sc = rc->screen;
-    if (!sc || !win) return GE_FAIL;
-    const GEVideoMode *mode = &sc->modes[sc->cur];
-    s->hwnd = win->hwnd;
-    if (sc->fullscreen) { s->bbw = mode->width; s->bbh = mode->height; }
-    else { s->bbw = win->width; s->bbh = win->height; }
-    d9log("ActivateScreen id %lu: hwnd %p %ux%u (%s, mode %ux%u), bb %lu, z %d fmt %lu", id, win->hwnd,
-          s->bbw, s->bbh, sc->fullscreen ? "fullscreen" : "windowed", mode->width, mode->height, bbcount, zbuf, zfmt);
-    if (sc->fullscreen) {                         /* borderless window covering the mode size at 0,0 */
-        SetWindowPos(s->hwnd, HWND_TOP, 0, 0, s->bbw, s->bbh, SWP_NOACTIVATE | SWP_FRAMECHANGED);
-    }
+    DevState *s = dst(r, id);
     D3DPRESENT_PARAMETERS pp;
-    fill_pp(&pp, s, zbuf, rc->wait_vsync);
-    HRESULT hr = IDirect3D9_CreateDevice(R->d3d, sc->adapter, D3DDEVTYPE_HAL, s->hwnd,
+    fill_pp(&pp, s, zbuf, vsync);
+    HRESULT hr = IDirect3D9_CreateDevice(r->d3d, sc->adapter, D3DDEVTYPE_HAL, s->hwnd,
                                          D3DCREATE_HARDWARE_VERTEXPROCESSING | D3DCREATE_FPU_PRESERVE | D3DCREATE_MULTITHREADED,
                                          &pp, &s->dev);
     if (FAILED(hr))
-        hr = IDirect3D9_CreateDevice(R->d3d, sc->adapter, D3DDEVTYPE_HAL, s->hwnd,
+        hr = IDirect3D9_CreateDevice(r->d3d, sc->adapter, D3DDEVTYPE_HAL, s->hwnd,
                                      D3DCREATE_SOFTWARE_VERTEXPROCESSING | D3DCREATE_FPU_PRESERVE | D3DCREATE_MULTITHREADED,
                                      &pp, &s->dev);
     if (FAILED(hr)) { d9log("CreateDevice failed %08lx", hr); s->dev = NULL; return GE_FAIL; }
     d9log("device %p created", (void *)s->dev);
-    d7compat_device(R, id);
+    d7compat_device(r, id);
+    return GE_OK;
+}
 
-    Surf *front = surf_new(sc, &(GESurfDesc){0}, SK_FRONT);
-    GESurfDesc bd = mkdesc(sc->fullscreen && bbcount ? 7 : 1, 1, s->bbw, s->bbh, 32);
-    Surf *back = surf_new(sc, &bd, SK_BACK);
-    front->desc = mkdesc(sc->fullscreen && bbcount ? 2 : 0, 1, s->bbw, s->bbh, 32);
-    front->desc.backbuffers = bbcount;
-    IDirect3DDevice9_GetBackBuffer(s->dev, 0, 0, D3DBACKBUFFER_TYPE_MONO, &back->d3dsurf);
-    if (sc->fullscreen && bbcount) {
-        front->attached = back;
-        front->att_first = &front->attached; front->att_last = front->att_end = front->att_first + 1;
-    }
-    if (zbuf) {
-        GESurfDesc zd = mkdesc(3, zfmt == 9 ? 9 : 11, s->bbw, s->bbh, zfmt == 9 ? 32 : 16);
-        s->zbuf = surf_new(sc, &zd, SK_ZBUF);
-    }
+/* the rest of activation: record fields, texture manager, then the state DX7's device setup left */
+static long finish_activate(void *self, unsigned long id, void *texmgr, GEWindow *win, Surf *front, Surf *back, Surf *zb)
+{
+    GEScreenRecord *rc = rec(R, id);
+    DevState *s = dst(R, id);
+    Screen *sc = rc->screen;
+    s->zbuf = zb;
     s->front = front; s->back = back;
     d7_reset_cache(s);
     s->mode2d = s->mode3d = 0;
@@ -252,6 +234,65 @@ long TC SLOT(ras, 0)(void *self, unsigned long id, void *texmgr, GEWindow *win, 
     ((set2_t)vt[65])(self, 0, id);
     set3d(R, id);
     return GE_OK;
+}
+
+/* ActivateScreen(id, texmgr, window, backbuffers, zbuffer, zfmt) */
+long TC SLOT(ras, 0)(void *self, unsigned long id, void *texmgr, GEWindow *win, unsigned long bbcount,
+                     unsigned char zbuf, unsigned long zfmt)
+{
+    GEScreenRecord *rc = rec(R, id);
+    DevState *s = dst(R, id);
+    Screen *sc = rc->screen;
+    if (!sc || !win) return GE_FAIL;
+    const GEVideoMode *mode = &sc->modes[sc->cur];
+    s->hwnd = win->hwnd;
+    if (sc->fullscreen) { s->bbw = mode->width; s->bbh = mode->height; }
+    else { s->bbw = win->width; s->bbh = win->height; }
+    d9log("ActivateScreen id %lu: hwnd %p %ux%u (%s, mode %ux%u), bb %lu, z %d fmt %lu", id, win->hwnd,
+          s->bbw, s->bbh, sc->fullscreen ? "fullscreen" : "windowed", mode->width, mode->height, bbcount, zbuf, zfmt);
+    if (sc->fullscreen) {                         /* borderless window covering the mode size at 0,0 */
+        SetWindowPos(s->hwnd, HWND_TOP, 0, 0, s->bbw, s->bbh, SWP_NOACTIVATE | SWP_FRAMECHANGED);
+    }
+    if (create_dev(R, id, sc, zbuf, rc->wait_vsync) != GE_OK) return GE_FAIL;
+
+    Surf *front = surf_new(sc, &(GESurfDesc){0}, SK_FRONT);
+    GESurfDesc bd = mkdesc(sc->fullscreen && bbcount ? 7 : 1, 1, s->bbw, s->bbh, 32);
+    Surf *back = surf_new(sc, &bd, SK_BACK);
+    front->desc = mkdesc(sc->fullscreen && bbcount ? 2 : 0, 1, s->bbw, s->bbh, 32);
+    front->desc.backbuffers = bbcount;
+    IDirect3DDevice9_GetBackBuffer(s->dev, 0, 0, D3DBACKBUFFER_TYPE_MONO, &back->d3dsurf);
+    if (sc->fullscreen && bbcount) {
+        front->attached = back;
+        front->att_first = &front->attached; front->att_last = front->att_end = front->att_first + 1;
+    }
+    if (zbuf) {
+        GESurfDesc zd = mkdesc(3, zfmt == 9 ? 9 : 11, s->bbw, s->bbh, zfmt == 9 ? 32 : 16);
+        s->zbuf = surf_new(sc, &zd, SK_ZBUF);
+    }
+    return finish_activate(self, id, texmgr, win, front, back, s->zbuf);
+}
+
+/* ActivateRenderingSurface(id, texmgr, window, width, height), DX7 0x100098e3: activates the screen
+ * with a single offscreen surface (type 1, current mode's format, width x height, 3D-renderable) as both
+ * primary and secondary and no z-buffer, then the same device setup as ActivateScreen (DX7 slot 71 with
+ * front == back). DX7 retried with a 16-bit mode if the 32-bit surface or device failed; the D3D9
+ * back buffer is always X8R8G8B8, so there is nothing to retry with. Not called by the game so far. */
+long TC SLOT(ras, 1)(void *self, unsigned long id, void *texmgr, GEWindow *win, unsigned long w, unsigned long h)
+{
+    GEScreenRecord *rc = rec(R, id);
+    DevState *s = dst(R, id);
+    Screen *sc = rc->screen;
+    if (!sc || !win || !w || !h) return GE_FAIL;
+    const GEVideoMode *mode = &sc->modes[sc->cur];
+    d9log("ActivateRenderingSurface id %lu: hwnd %p %lux%lu (mode %ux%u %u bpp fmt %u)", id, win->hwnd, w, h,
+          mode->width, mode->height, mode->bpp, mode->fmt);
+    s->hwnd = win->hwnd;
+    s->bbw = w; s->bbh = h;
+    if (create_dev(R, id, sc, 0, rc->wait_vsync) != GE_OK) return GE_FAIL;
+    GESurfDesc d = mkdesc(1, mode->bpp == 32 ? mode->fmt : 1, w, h, 32);
+    Surf *surf = surf_new(sc, &d, SK_BACK);
+    IDirect3DDevice9_GetBackBuffer(s->dev, 0, 0, D3DBACKBUFFER_TYPE_MONO, &surf->d3dsurf);
+    return finish_activate(self, id, texmgr, win, surf, surf, NULL);
 }
 
 long TC SLOT(ras, 71)(void *self, unsigned long id, void *a, void *b, void *c, void *d)
