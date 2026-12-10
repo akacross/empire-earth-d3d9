@@ -24,19 +24,39 @@ static void xpose(D3DMATRIX *out, const float *m)
 static const D3DMATRIX IDENT = {{{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}}};
 
 /* ---------------------------------------------------------------- 2D / 3D transform sets */
+/* DX7's 2D transform set (0x1000af11) is an orthographic projection built from the viewport size that
+ * SetViewport stored (per-screen +0x8/+0xc): x' = 2x / vp.w - 1, y' = 1 - 2y / vp.h. So 2D coordinates are
+ * relative to the viewport's top-left corner, and the viewport scales them by exactly 1. We used the back
+ * buffer size instead, which squeezed everything drawn under a narrowed viewport (the minimap's camera box
+ * and flares, EE-AOC.exe 0x675ba1) into the viewport's top-left corner. The projection is rebuilt whenever
+ * the viewport size changes. */
+static void set2d_size(DevState *s, DWORD w, DWORD h);
 static void set2d(Ras *r, unsigned long id)
 {
     DevState *s = dst(r, id);
     if (!s->dev) return;
     d7_rs(s, 136, TRUE);                          /* CLIPPING */
-    if (s->mode2d) return;
+    set2d_size(s, s->vpw > 0 ? (DWORD)s->vpw : (s->bbw ? s->bbw : 1), s->vph > 0 ? (DWORD)s->vph : (s->bbh ? s->bbh : 1));
+}
+/* our own back-buffer overlays (text, blits) use back-buffer pixels under a full-screen viewport */
+static void set2d_full(Ras *r, unsigned long id)
+{
+    DevState *s = dst(r, id);
+    if (!s->dev) return;
+    d7_rs(s, 136, TRUE);
+    set2d_size(s, s->bbw ? s->bbw : 1, s->bbh ? s->bbh : 1);
+}
+static void set2d_size(DevState *s, DWORD w, DWORD h)
+{
+    if (s->mode2d && s->vp2d[0] == w && s->vp2d[1] == h) return;
     D3DMATRIX p = IDENT;
-    p._11 = 2.0f / (float)(s->bbw ? s->bbw : 1);
-    p._22 = -2.0f / (float)(s->bbh ? s->bbh : 1);
+    p._11 = 2.0f / (float)w;
+    p._22 = -2.0f / (float)h;
     p._41 = -1.0f; p._42 = 1.0f;
     IDirect3DDevice9_SetTransform(s->dev, D3DTS_WORLD, &IDENT);
     IDirect3DDevice9_SetTransform(s->dev, D3DTS_VIEW, &IDENT);
     IDirect3DDevice9_SetTransform(s->dev, D3DTS_PROJECTION, &p);
+    s->vp2d[0] = w; s->vp2d[1] = h;
     s->mode2d = 1; s->mode3d = 0;
 }
 
@@ -904,7 +924,7 @@ static long text_overlay(Ras *r, DevState *s, uint8_t *t, const GERect *clip)
     IDirect3DTexture9_UnlockRect(s->txt_tex, 0);
 
     unsigned long id = (unsigned long)(s - r->st);
-    set2d(r, id);
+    set2d_full(r, id);
     Saved sv;
     overlay_begin(s, &sv, s->txt_tex, TRUE, FALSE, FALSE);
     if (clip) {
@@ -1022,7 +1042,7 @@ long ras_blit_to_back(Surf *src, const RECT *sr, Surf *dstsurf, const RECT *dr, 
     IDirect3DTexture9 *t = surf_texture(src, s->dev);
     if (!t) { LeaveCriticalSection(&r->cs); return GE_FAIL; }
     unsigned long id = (unsigned long)(s - r->st);
-    set2d(r, id);
+    set2d_full(r, id);
     Saved sv;
     overlay_begin(s, &sv, t, FALSE, use_ck && src->has_ck, linear);
     float tw = (float)src->desc.width, th = (float)src->desc.height;
