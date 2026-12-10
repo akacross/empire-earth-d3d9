@@ -347,6 +347,9 @@ long TC SLOT(ras, 4)(void *self, Surf *surf, unsigned long id)           /* Begi
     DevState *s = dst(R, id);
     ((void (TC *)(void *, void *, unsigned long))VT(self)[77])(self, surf, id);
     if (!s->dev) return GE_LOST;
+    EnterCriticalSection(&R->cs);                 /* the cursor thread checks frame_open under the lock */
+    s->frame_open = 1;
+    LeaveCriticalSection(&R->cs);
     if (!s->in_scene && SUCCEEDED(IDirect3DDevice9_BeginScene(s->dev))) s->in_scene = 1;
     /* 2D-only build: in a match nothing paints the world, so clear once per frame (black world) */
     if (s->zbuf && surf == s->back && !s->frame_cleared) {
@@ -612,7 +615,11 @@ long TC SLOT(ras, 66)(void *self, unsigned long id)                      /* Show
     ctl_hook(s);
     s->frame_cleared = 0;
     LONGLONG t0 = prof_now();
+    EnterCriticalSection(&R->cs);
     HRESULT hr = IDirect3DDevice9_Present(s->dev, NULL, NULL, NULL, NULL);
+    s->frame_open = 0;
+    s->last_present = GetTickCount();
+    LeaveCriticalSection(&R->cs);
     prof_add(P_PRESENT, t0, 0);
     if (hr == D3DERR_DEVICELOST) {
         static int n;
@@ -620,6 +627,42 @@ long TC SLOT(ras, 66)(void *self, unsigned long id)                      /* Show
         return try_reset(R, id) ? GE_OK : GE_LOST;
     }
     return GE_OK;
+}
+
+/* ---------------------------------------------------------------- the front surface
+ * The game's cursor thread (EE-AOC.exe 0x51b66d, every 25 ms while enabled by message 0x404: at start-up and
+ * during loads, when the main loop isn't presenting) restores, saves and draws its cursor directly on the
+ * DX7 primary. The swap chain is D3DSWAPEFFECT_COPY, so until the next BeginScene the back buffer still holds
+ * what is on screen: those copies go to the back buffer and a keyed draw is presented, as the DX7 primary
+ * write would show at once. While a frame is open, or the main loop presented in the last 50 ms, the copy is
+ * dropped: its frames draw their own cursor, and an extra vsync'd Present would stall it. */
+DevState *ras_front_begin(Surf *front)
+{
+    for (int i = 0; i < MAX_SCREENS; i++) {
+        DevState *s = &g_ras.st[i];
+        if (!s->dev || !s->back || !s->front || (s->front != front && s->front->screen != front->screen)) continue;
+        static unsigned done, open, running;
+        EnterCriticalSection(&g_ras.cs);
+        int why = s->frame_open || s->back->textlocked ? 1 : GetTickCount() - s->last_present < 50 ? 2 : 0;
+        unsigned *c = why == 1 ? &open : why == 2 ? &running : &done;
+        if (++*c == 1 || *c % 500 == 0)
+            d9log("front: %u copies done on the back buffer, %u skipped (frame open), %u skipped (main loop presenting)", done, open, running);
+        if (!why) return s;
+        LeaveCriticalSection(&g_ras.cs);
+        return NULL;
+    }
+    return NULL;
+}
+
+void ras_front_end(DevState *s, int present)
+{
+    if (present) {
+        if (s->in_scene) { IDirect3DDevice9_EndScene(s->dev); s->in_scene = 0; }
+        HRESULT hr = IDirect3DDevice9_Present(s->dev, NULL, NULL, NULL, NULL);
+        static unsigned n;
+        if (++n == 1 || n % 1000 == 0) d9log("front: cursor drawn on the front surface and presented (%u times), hr %08lx", n, hr);
+    }
+    LeaveCriticalSection(&g_ras.cs);
 }
 
 /* ---------------------------------------------------------------- textures */

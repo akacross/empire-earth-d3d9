@@ -42,7 +42,7 @@ while [ $# -gt 0 ]; do
 done
 case "$mode" in backbuffer|desktop|both|none) ;; *) echo "-s must be backbuffer, desktop, both or none" >&2; exit 2 ;; esac
 
-if pgrep -f 'EE-AOC\.exe' >/dev/null; then
+if pgrep -x 'EE-AOC.exe' >/dev/null; then
     echo "The game is already running; close it first." >&2
     exit 1
 fi

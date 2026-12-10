@@ -130,6 +130,8 @@ typedef struct DevState {
     int vpx, vpy, vpw, vph;      /* viewport, as DX7 kept it */
     int mode2d, mode3d;          /* which transform set is loaded (DX7 per-screen +0x6c/+0x6d) */
     int in_scene;
+    int frame_open;
+    DWORD last_present;          /* GetTickCount of the last ShowScene Present */              /* BeginScene since the last Present: the back buffer is no longer what is on screen */
     DWORD rs[256]; uint8_t rs_set[256];
     DWORD tss[2][32]; uint8_t tss_set[2][32];
     DWORD samp[2][16]; uint8_t samp_set[2][16];
@@ -175,6 +177,8 @@ _Static_assert(__builtin_offsetof(Ras, d7_first) == 0x6c, "DX7 rasterizer layout
 
 /* ---------------------------------------------------------------- globals and helpers */
 extern Ras g_ras;
+DevState *ras_front_begin(Surf *front);
+void ras_front_end(DevState *s, int present);
 extern char g_dir[MAX_PATH];
 extern void *ras_vtbl[], *scr_vtbl[], *srf_vtbl[], *sva_vtbl[], *cva_vtbl[], *pa_vtbl[], *mov_vtbl[];
 

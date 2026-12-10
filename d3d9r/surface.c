@@ -538,6 +538,41 @@ static long fill_(Surf *s, const RECT *r0, const GEColor *c, float a)
     return GE_OK;
 }
 
+
+/* who copies to or from the front surface, and when (logged for the fidelity notes) */
+static void log_front(const char *slot, Surf *src, Surf *dst, const RECT *sr, const RECT *dr, int ck, void *ret)
+{
+    static unsigned n;
+    if (src->kind != SK_FRONT && dst->kind != SK_FRONT) return;
+    if (++n > 12 && n % 5000) return;
+    HMODULE m = NULL; char name[MAX_PATH] = "?";
+    if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCSTR)ret, &m))
+        GetModuleFileNameA(m, name, sizeof name);
+    const char *b = strrchr(name, '\\'); b = b ? b + 1 : name;
+    int in_scene = 0;
+    for (int i = 0; i < MAX_SCREENS; i++) if (g_ras.st[i].dev) in_scene |= g_ras.st[i].in_scene;
+    d9log("front copy #%u %s: kind %d %ld,%ld-%ld,%ld -> kind %d %ld,%ld ck %d, from %s+0x%lx (%p), cursor-frame %lu, in scene %d",
+          n, slot, src->kind, sr->left, sr->top, sr->right, sr->bottom, dst->kind, dr->left, dr->top, ck, b,
+          (unsigned long)((char *)ret - (char *)m), ret, (unsigned long)g_cursor_frame, in_scene);
+}
+/* copies to or from the front surface: see ras_front_begin */
+static long front_copy(Surf *src, const RECT *sr, Surf *dst, const RECT *dr, int use_ck)
+{
+    int from_front = src->kind == SK_FRONT;
+    Surf *other = from_front ? dst : src;
+    if (other->kind != SK_MEM) return GE_FAIL;
+    DevState *ds = ras_front_begin(from_front ? src : dst);
+    if (!ds) return from_front ? GE_FAIL : GE_OK;
+    long rv;
+    if (from_front) {
+        rv = !dst->locked && !dst->textlocked ? gpu_save(ds->back, sr, dst, dr) : GE_FAIL;
+        if (rv != GE_OK) rv = cpu_blit(ds->back, sr, dst, dr, use_ck);
+    } else
+        rv = ras_blit_to_back(src, sr, ds->back, dr, use_ck, 0);
+    ras_front_end(ds, !from_front && use_ck && rv == GE_OK);
+    return rv;
+}
+
 /* ---------------------------------------------------------------- vtable slots */
 #define S ((Surf *)self)
 
@@ -554,6 +589,8 @@ long TC SLOT(srf, 4)(void *self, Surf *dst, GERect *sr, GERect *dr, unsigned cha
 {
     RECT s = ge2rect(sr), d = ge2rect(dr);
     if (!dst) return GE_FAIL;
+    log_front("Copy", S, dst, &s, &d, ck, __builtin_return_address(0));
+    if (S->kind == SK_FRONT || dst->kind == SK_FRONT) return front_copy(S, &s, dst, &d, ck);
     if (dst->kind == SK_BACK && S->kind == SK_MEM) return ras_blit_to_back(S, &s, dst, &d, ck, 0);
     if (S->kind == SK_BACK && dst->kind == SK_MEM && !dst->locked && !dst->textlocked && gpu_save(S, &s, dst, &d) == GE_OK)
         return GE_OK;
@@ -563,6 +600,8 @@ long TC SLOT(srf, 5)(void *self, Surf *dst, GERect *sr, GERect *dr)
 {
     RECT s = ge2rect(sr), d = ge2rect(dr);
     if (!dst) return GE_FAIL;
+    log_front("Stretch", S, dst, &s, &d, 0, __builtin_return_address(0));
+    if (S->kind == SK_FRONT || dst->kind == SK_FRONT) return front_copy(S, &s, dst, &d, 0);
     if (dst->kind == SK_BACK && S->kind == SK_MEM) return ras_blit_to_back(S, &s, dst, &d, 0, 1);
     if (S->kind == SK_BACK && dst->kind == SK_MEM && !dst->locked && !dst->textlocked && gpu_save(S, &s, dst, &d) == GE_OK)
         return GE_OK;
