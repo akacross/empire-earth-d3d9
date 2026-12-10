@@ -9,8 +9,11 @@
 typedef struct { float x, y, z, nx, ny, nz, u, v; } SVtx;
 _Static_assert(sizeof(SVtx) == 32, "standard vertex");
 
+unsigned g_va_new, g_va_calls;
+
 void *va_new(unsigned long type, unsigned long n)
 {
+    g_va_new++;
     if (type > 1) { d9log("CreateVertexArray: unknown type %lu", type); return NULL; }
     VArray *a = calloc(1, sizeof *a);
     a->color = type == 1;
@@ -39,9 +42,10 @@ static inline uint32_t c8(float f)
 /* accessors shared by both kinds: position, normal and uv are at the same offsets */
 static inline float *vp(VArray *a, unsigned long i)
 {
+    g_va_calls++;
     return (float *)(a->data + i * (a->color ? sizeof(Vtx) : sizeof(SVtx)));
 }
-static inline float *vuv(VArray *a, unsigned long i) { return a->color ? &((Vtx *)a->data)[i].u : &((SVtx *)a->data)[i].u; }
+static inline float *vuv(VArray *a, unsigned long i) { g_va_calls++; return a->color ? &((Vtx *)a->data)[i].u : &((SVtx *)a->data)[i].u; }
 
 static void *TC vx_dtor(void *self, unsigned flags) { if (flags & 1) { free(VA->data); free(self); } return self; }
 static void TC vx_copy(void *self, const VArray *o)

@@ -60,7 +60,9 @@ void prof_frame(void)
     double ms = (double)(now - g_win_start) * 1000.0 / g_qpf / g_frames;
     g_windows++;
     if (ms > 20.0 || g_windows % 10 == 0) {
-        char buf[600]; int n = snprintf(buf, sizeof buf, "perf: %.1f ms/frame (%u frames) |", ms, g_frames);
+        double pres = (double)g_pt[P_PRESENT] * 1000.0 / g_qpf / g_frames;
+        char buf[700]; int n = snprintf(buf, sizeof buf, "perf: %.1f ms/frame (%u frames), %.2f ms outside Present, %.0f vertex arrays and %.0f vertex accessor calls per frame |",
+                                        ms, g_frames, ms - pres, (double)g_va_new / g_frames, (double)g_va_calls / g_frames);
         for (int i = 0; i < P_NCAT; i++)
             if (g_pn[i])
                 n += snprintf(buf + n, sizeof buf - n, " %s %.2fms x%.1f %.0fpx", PNAME[i],
@@ -70,6 +72,7 @@ void prof_frame(void)
     }
     memset(g_pt, 0, sizeof g_pt); memset(g_pn, 0, sizeof g_pn); memset(g_pa, 0, sizeof g_pa);
     g_frames = 0; g_win_start = now;
+    g_va_new = g_va_calls = 0;
     (void)g_last_frame;
 }
 

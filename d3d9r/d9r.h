@@ -193,6 +193,7 @@ enum { P_UPLOAD, P_CPUBLIT, P_GPUBLIT, P_LOCKBACK, P_DCBACK, P_TEXT, P_PRESENT, 
 LONGLONG prof_now(void);
 void prof_add(int cat, LONGLONG t0, uint32_t amount);
 void prof_frame(void);
+extern unsigned g_va_new, g_va_calls;   /* vertex arrays created, accessor calls (arrays.c), per perf window */
 
 /* D3D7-style state calls translated to D3D9 (d3d7shim.c) */
 void d7_rs(DevState *s, DWORD state, DWORD value);

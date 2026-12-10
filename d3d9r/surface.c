@@ -98,7 +98,8 @@ void fmt_pf(uint32_t fmt, uint32_t pf[8])
     pf[3] = f->bpp; pf[4] = f->r; pf[5] = f->g; pf[6] = f->b; pf[7] = f->a;
 }
 
-static void sync_cpu(Surf *s);
+static void sync_cpu_(Surf *s, int line);
+#define sync_cpu(s) sync_cpu_((s), __LINE__)
 static void rt_unlink(Surf *s);
 static void surf_free(Surf *s);
 
@@ -280,10 +281,22 @@ static DevState *dev_of_back(Surf *back)
     return NULL;
 }
 
-static void sync_cpu(Surf *s)
+static void sync_cpu_(Surf *s, int line)
 {
     if (!s->gpu_valid) return;
     s->gpu_valid = 0;
+    {   /* which path pulls GPU copies back (a read-back each time): logged for the perf notes */
+        static int lines[8]; static unsigned counts[8];
+        int k = 0;
+        while (k < 8 && lines[k] && lines[k] != line) k++;
+        if (k < 8) {
+            lines[k] = line;
+            unsigned c = ++counts[k];
+            if (c <= 2 || c == 100 || c == 1000 || c % 10000 == 0)
+                d9log("read-back of GPU copy (surface.c:%d, call %u): %p %ux%u ck %d", line, c, (void *)s,
+                      s->desc.width, s->desc.height, s->has_ck);
+        }
+    }
     DevState *ds = NULL;
     for (int i = 0; i < MAX_SCREENS; i++) if (g_ras.st[i].dev) ds = &g_ras.st[i];
     if (!ds || !s->rt || !s->bits) return;
