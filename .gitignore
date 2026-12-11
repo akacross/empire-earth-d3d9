@@ -1,5 +1,9 @@
-re-work/gh/proj/
-re-work/*.png
+# research material, test runs and anything taken from the game: never published
+re-work/
+tools/ref/
+# machine-specific paths (see tools/paths.sh)
+tools/local.env
+# build output (published as release assets)
+*.dll
 *.log
-re-work/shots/
 __pycache__/

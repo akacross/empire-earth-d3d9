@@ -4,11 +4,25 @@
 #   tools/load-save.sh DIR [N | NAME]
 #
 # N: the Nth newest autosave (default 1); NAME: a save's file name without .ees.
+# The main menu is recognised by tools/ref/main-menu.png, a crop of your own game's main menu (not in the
+# repository): make it once with  tools/load-save.sh DIR --make-ref  while the main menu is up. Without
+# it the clicks are sent blind after a fixed wait.
 # Waits for the main menu first; leaves DIR/loaded.png once the match is on screen.
 set -euo pipefail
 dir="$1"; pick="${2:-1}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-G="/mnt/data/Games/SteamLibrary/steamapps/common/Empire Earth Gold Edition/Empire Earth - The Art of Conquest"
+. "$ROOT/tools/paths.sh"
+G="$EE_DIR"
+REF="$ROOT/tools/ref/main-menu.png"
+ctl() { "$ROOT/tools/game-ctl.sh" "$dir" "$@"; }
+if [ "$pick" = "--make-ref" ]; then         # run while the main menu is on screen
+    mkdir -p "$(dirname "$REF")"
+    ctl 'shot __ref' >/dev/null
+    magick "$dir/__ref.png" -crop 720x110+595+605 +repage "$REF"
+    rm -f "$dir/__ref.png"
+    echo "saved $REF"
+    exit 0
+fi
 saves="$G/Data/Saved Games"
 if [[ $pick =~ ^[0-9]+$ ]]; then
     name="$(ls -t "$saves"/AutoSave*.ees | sed -n "${pick}p" | xargs -0 basename | sed 's/\.ees$//')"
@@ -21,11 +35,11 @@ idx=$(ls "$saves" | grep -i '\.ees$' | sed 's/\.ees$//' | sort -f | grep -nxF "$
 y=$(awk -v i="$idx" 'BEGIN { printf "%d", 160 + (i - 1) * 28.7 }')
 echo "loading '$name' (row $idx)"
 log="$G/d3d9-renderer/log.txt"
-ctl() { "$ROOT/tools/game-ctl.sh" "$dir" "$@"; }
 # Is the main menu on screen? Compares the "Game Tools" button (tools/ref/main-menu.png, cut from a
 # 1920x1080 main menu) with a fresh back-buffer shot: the menu itself differs by ~0%, the closest other
 # screen (the Game Tools submenu) by ~6%, intro frames by 15%+.
 on_main_menu() {
+    [ -f "$REF" ] || return 1
     ctl 'shot __menu' >/dev/null || return 1
     local d
     d=$(magick compare -metric AE -fuzz 12% \( "$dir/__menu.png" -crop 720x110+595+605 +repage \) \
@@ -34,6 +48,13 @@ on_main_menu() {
     [ -n "$d" ] && [ "$d" -lt 2000 ]
 }
 for i in $(seq 180); do grep -q "568 vertex accessor" "$log" 2>/dev/null && break; sleep 1; done
+if [ ! -f "$REF" ]; then
+    echo "no $REF: clicking blind (make it with: $0 DIR --make-ref, on the main menu)" >&2
+    sleep 8
+    ctl 'click 940 360' 'wait 2500' 'click 1400 635' 'wait 2500' "click 500 $y" 'wait 800' \
+        'click 940 1010' 'wait 20000' 'shot loaded'
+    exit 0
+fi
 for i in $(seq 60); do on_main_menu && break; sleep 2; done
 on_main_menu || { echo "the main menu didn't come up" >&2; exit 1; }
 # A click can get lost (the menu ignores clicks for a moment after the intro, or the window isn't in

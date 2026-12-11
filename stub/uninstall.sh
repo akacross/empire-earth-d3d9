@@ -1,7 +1,9 @@
 #!/bin/sh
 # Restores the original renderer and removes the stub.
 set -e
-GAME="${1:-/mnt/data/Games/SteamLibrary/steamapps/common/Empire Earth Gold Edition/Empire Earth - The Art of Conquest}"
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+. "$ROOT/tools/paths.sh"   # EE_DIR (tools/local.env)
+GAME="${1:-$EE_DIR}"
 if [ -f "$GAME/rasterizer-stub/DX7HRTnLDisplay.dll" ]; then
     mv "$GAME/rasterizer-stub/DX7HRTnLDisplay.dll" "$GAME/DX7HRTnLDisplay.dll"
 fi

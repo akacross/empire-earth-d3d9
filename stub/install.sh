@@ -1,7 +1,9 @@
 #!/bin/sh
 # Installs the logging stub into the AoC folder. Reversible with uninstall.sh.
 set -e
-GAME="${1:-/mnt/data/Games/SteamLibrary/steamapps/common/Empire Earth Gold Edition/Empire Earth - The Art of Conquest}"
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+. "$ROOT/tools/paths.sh"   # EE_DIR (tools/local.env)
+GAME="${1:-$EE_DIR}"
 cd "$(dirname "$0")"
 mkdir -p "$GAME/rasterizer-stub"
 if [ -f "$GAME/DX7HRTnLDisplay.dll" ]; then

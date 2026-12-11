@@ -23,9 +23,10 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-G="/mnt/data/Games/SteamLibrary/steamapps/common/Empire Earth Gold Edition/Empire Earth - The Art of Conquest"
-PX="/mnt/data/Games/SteamLibrary/steamapps/common/Proton - Experimental"
-LIB=/mnt/data/Games/SteamLibrary/steamapps
+. "$ROOT/tools/paths.sh"     # EE_DIR, PROTON_DIR, STEAM_LIB (tools/local.env)
+G="$EE_DIR"
+PX="$PROTON_DIR"
+LIB="$STEAM_LIB"
 APPID=254760
 
 secs=90 every=15 out="" mode=both movie="" deploy=1 keep=0
