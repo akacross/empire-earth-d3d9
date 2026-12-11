@@ -33,6 +33,13 @@ The audit read every implemented ras slot that sets device state against its DX7
   (segments at 0x9290a0) and Draw3DLine (the area-effect rings at 0x929050, built by 0x50bba4: a 50-segment circle
   for a selected unit of class 0x2f0). With 0..1 those were depth-tested against the terrain and came out in
   fragments (reported: broken green and orange rings). Fixed.
+- Surface DCs (GetDC/TextLock): under DX7 the game's ddraw.dll is D7VK (DXVK-based), whose GetDC comes from
+  D3DKMTCreateDCFromMemory: A8R8G8B8/X8R8G8B8 surfaces get a 32-bit BI_RGB DIB. Ours were BI_BITFIELDS. dreXmod
+  (0x10051c0a, called per icon) draws the hotkey-letter box into the 128x128/64x64 icon textures with GDI+
+  (GdipCreateFromHDC, opaque brushes, antialiased text); Wine's gdiplus alpha-blends into a 32-bit BI_RGB DIB
+  but falls back to plain GDI (alpha 0) otherwise. Each icon got a 51x51 alpha-0 box, discarded by the alpha
+  test: holes in the build buttons and unit portraits. Our 32-bit DIBs are BI_RGB now; GDI+ leaves the box
+  opaque (measured: 0 alpha-0 pixels added, was 2601 per 128x128 icon). Fixed.
 - MAXANISOTROPY: DX7 SetTexture (0x1000bf2d) sets min filter 3 (anisotropic) for the engine's filter mode 2 but never
   sets MAXANISOTROPY (stage state 21; the only stage states DX7 sets are 1-6, 11-13 and 16-19), so it stays 1.
   Ours no longer raises it to 8.

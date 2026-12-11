@@ -122,8 +122,17 @@ static int alloc_cpu(Surf *s)
     bi.h.biHeight = -(LONG)h;                     /* top-down */
     bi.h.biPlanes = 1;
     bi.h.biBitCount = f->bpp;
-    bi.h.biCompression = BI_BITFIELDS;
-    bi.masks[0] = f->r; bi.masks[1] = f->g; bi.masks[2] = f->b;
+    /* The DC's bitmap must look like the one DX7's surfaces hand out: under D7VK, GetDC comes from
+     * D3DKMTCreateDCFromMemory, which makes A8R8G8B8/X8R8G8B8 a 32-bit BI_RGB DIB and 16-bit formats
+     * BI_BITFIELDS. It matters for GDI+: dreXmod draws the hotkey letters into the icon textures with
+     * GdipCreateFromHDC, and gdiplus alpha-blends (keeping the box opaque) only into a 32-bit BI_RGB
+     * DIB; with BI_BITFIELDS it falls back to GDI, which writes alpha 0 and the box became a hole. */
+    if (f->bpp == 32 && f->r == 0x00ff0000 && f->g == 0x0000ff00 && f->b == 0x000000ff)
+        bi.h.biCompression = BI_RGB;
+    else {
+        bi.h.biCompression = BI_BITFIELDS;
+        bi.masks[0] = f->r; bi.masks[1] = f->g; bi.masks[2] = f->b;
+    }
     void *bits = NULL;
     s->dib = CreateDIBSection(NULL, (BITMAPINFO *)&bi, DIB_RGB_COLORS, &bits, NULL, 0);
     if (!s->dib) {                                /* fall back to plain memory (no GDI) */
