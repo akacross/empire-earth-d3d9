@@ -545,17 +545,24 @@ void ctl_hook(DevState *s)
         if (cmd[0] != '_') d9log("ctl: %s", line);
         char follow[64] = "";                     /* commands to run next, on later frames */
         if (!strcmp(cmd, "move") || !strcmp(cmd, "__goto")) {
-            /* steer by where the cursor is drawn (its save-under), until within 2 px or 4 s */
+            /* steer by where the cursor is drawn (its save-under), until within 2 px or 6 s */
             static DWORD t_start, last_frame;
             if (cmd[0] == 'm') { t_start = now; last_frame = g_cursor_frame; snprintf(follow, sizeof follow, "__goto %d %d\n", a, b); }
             else if (g_cursor_x >= 0 && g_cursor_frame != last_frame) {
                 last_frame = g_cursor_frame;
                 LONG ex = a - g_cursor_x, ey = b - g_cursor_y;
-                if ((ex > 2 || ex < -2 || ey > 2 || ey < -2) && now - t_start < 4000) {
-                    input_move(ex, ey);
+                if ((ex > 2 || ex < -2 || ey > 2 || ey < -2) && now - t_start < 6000) {
+                    /* half the error per step, at most 64 px: the game scales large deltas, and one big jump
+                     * overshot into a screen edge and scrolled the camera before the cursor settled */
+                    LONG sx = ex / 2, sy = ey / 2;
+                    if (!sx) sx = ex;
+                    if (!sy) sy = ey;
+                    if (sx > 64) sx = 64; else if (sx < -64) sx = -64;
+                    if (sy > 64) sy = 64; else if (sy < -64) sy = -64;
+                    input_move(sx, sy);
                     snprintf(follow, sizeof follow, "__goto %d %d\n", a, b);
                 } else d9log("ctl: cursor at %ld,%ld (wanted %d,%d)", g_cursor_x, g_cursor_y, a, b);
-            } else if (now - t_start < 4000) snprintf(follow, sizeof follow, "__goto %d %d\n", a, b);
+            } else if (now - t_start < 6000) snprintf(follow, sizeof follow, "__goto %d %d\n", a, b);
             else d9log("ctl: no cursor position seen");
             resume = now + 30;
         }
