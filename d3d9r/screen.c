@@ -182,28 +182,36 @@ static LRESULT CALLBACK keep_active_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
 /* the test window's frame rectangle: the client area is the mode size scaled down to fit the work area with its
  * frame (a window larger than the screen gets clamped by the window manager); the back buffer stays the mode
  * size and Present scales */
+/* Window placement for D9R_WINDOWED. At the desktop resolution the window can't fit as-is, so it is scaled to the
+ * work area (the screen minus the taskbar), keeping the aspect ratio, and the frame is presented scaled. At any
+ * other resolution the client area is the game's size exactly, unscaled, centred in the work area. */
 static void d9_test_window_rect(unsigned long w, unsigned long h, int *x, int *y, int *ww, int *hh)
 {
     RECT wa = {0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)};
     SystemParametersInfoA(SPI_GETWORKAREA, 0, &wa, 0);
+    LONG aw = wa.right - wa.left, ah = wa.bottom - wa.top;
     RECT fr = {0, 0, 100, 100};
     AdjustWindowRect(&fr, D9_TEST_WS, FALSE);
     LONG fw = fr.right - fr.left - 100, fh = fr.bottom - fr.top - 100;
-    float k = 1.0f, kx = (float)(wa.right - wa.left - fw - 32) / (float)w, ky = (float)(wa.bottom - wa.top - fh - 32 - 28) / (float)h;
-    if (kx < k) k = kx;
-    if (ky < k) k = ky;
-    if (k < 0.25f) k = 0.25f;
+    float k = 1.0f;
+    if (w == (unsigned long)GetSystemMetrics(SM_CXSCREEN) && h == (unsigned long)GetSystemMetrics(SM_CYSCREEN)) {
+        float kx = (float)(aw - fw) / (float)w, ky = (float)(ah - fh) / (float)h;
+        k = kx < ky ? kx : ky;
+        if (k > 1.0f) k = 1.0f;
+        if (k < 0.25f) k = 0.25f;
+    }
     RECT r = {0, 0, (LONG)(w * k + 0.5f), (LONG)(h * k + 0.5f)};
     AdjustWindowRect(&r, D9_TEST_WS, FALSE);
     *ww = r.right - r.left; *hh = r.bottom - r.top;
-    *x = wa.left + 16; *y = wa.top + 16;
+    *x = wa.left + (*ww < aw ? (aw - *ww) / 2 : 0);
+    *y = wa.top + (*hh < ah ? (ah - *hh) / 2 : 0);
 }
 static void d9_keep_active(HWND hwnd, unsigned long w, unsigned long h)
 {
     g_game_proc = (WNDPROC)SetWindowLongPtrA(hwnd, GWLP_WNDPROC, (LONG_PTR)keep_active_proc);
     RECT cr; GetClientRect(hwnd, &cr);
-    d9log("D9R_WINDOWED: window %p is captioned, client %ldx%ld (game %lux%lu, scaled on present), focus loss hidden from the game",
-          (void *)hwnd, cr.right, cr.bottom, w, h);
+    d9log("D9R_WINDOWED: window %p is captioned, client %ldx%ld (game %lux%lu%s), focus loss hidden from the game",
+          (void *)hwnd, cr.right, cr.bottom, w, h, (unsigned long)cr.right == w && (unsigned long)cr.bottom == h ? ", 1:1" : ", scaled on present");
 }
 /* the same for a window someone else created (D9R_DX7: the real DX7 renderer's CreateAWindow) */
 void d9_make_test_window(HWND hwnd, unsigned long w, unsigned long h)
