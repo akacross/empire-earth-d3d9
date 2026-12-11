@@ -7,6 +7,7 @@
  * calls with the caller's address and returns E_NOTIMPL.
  */
 #include "d9r.h"
+#include <stdio.h>
 #include <stdlib.h>
 
 #define COMM(pre, n) pre##_m##n
@@ -159,6 +160,8 @@ static DWORD caps_of(Surf *s)
     }
 }
 
+static int dctrace(void);
+static void dclog(Surf *s, const char *what, void *ret);
 /* BltFast(x, y, src, srcrect, trans): dreXmod copies between its own textures with it */
 HRESULT WINAPI COMM(dds7, 7)(void *self, DWORD x, DWORD y, FakeCom *src, RECT *sr, DWORD trans)
 {
@@ -168,7 +171,14 @@ HRESULT WINAPI COMM(dds7, 7)(void *self, DWORD x, DWORD y, FakeCom *src, RECT *s
     Surf *s = (Surf *)src->owner;
     RECT r = sr ? *sr : (RECT){0, 0, (LONG)s->desc.width, (LONG)s->desc.height};
     RECT dr = {(LONG)x, (LONG)y, (LONG)x + (r.right - r.left), (LONG)y + (r.bottom - r.top)};
-    return surf_copy(s, &r, d, &dr, (trans & 1) != 0) == GE_OK ? 0 : E_FAIL_;
+    HRESULT hr = surf_copy(s, &r, d, &dr, (trans & 1) != 0) == GE_OK ? 0 : E_FAIL_;
+    if (dctrace() && d->desc.width >= 512) {
+        char what[160];
+        snprintf(what, sizeof what, "BltFast %ld,%ld-%ld,%ld from %p %ux%u -> %lu,%lu trans %lx hr %08lx", r.left, r.top, r.right, r.bottom,
+                 (void *)s, s->desc.width, s->desc.height, x, y, trans, hr);
+        dclog(d, what, __builtin_return_address(0));
+    }
+    return hr;
 }
 /* Blt(dstrect, src, srcrect, flags, fx): copies (DDBLT_KEYSRC) and colour fills (DDBLT_COLORFILL) */
 HRESULT WINAPI COMM(dds7, 5)(void *self, RECT *dr, FakeCom *src, RECT *sr, DWORD flags, DWORD *fx)
@@ -227,8 +237,8 @@ static int dctrace(void)
 }
 static void dclog(Surf *s, const char *what, void *ret)
 {
-    static unsigned n;
-    if (n++ > 300) return;
+    static unsigned n, nbig;                  /* surfaces of 512 and up (dreXmod's overlay pages) get their own budget */
+    if (s->desc.width >= 512 ? nbig++ > 400 : n++ > 300) return;
     HMODULE m = NULL; char name[MAX_PATH] = "?";
     if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCSTR)ret, &m))
         GetModuleFileNameA(m, name, sizeof name);
@@ -460,6 +470,54 @@ static void d7draw_end(DevState *s, StageFix *f)
     IDirect3DDevice9_SetTextureStageState(d, 0, D3DTSS_ALPHAARG2, f->aa2);
 }
 
+/* debug (ctl "probe"): a d3d7 draw's vertices, the states it meets, and a dump of its texture */
+extern int g_probe;
+void surf_dump(Surf *s, const char *path);
+static void probe_d7draw(DevState *s, DWORD fvf, const void *v, DWORD n)
+{
+    IDirect3DDevice9 *d = s->dev;
+    const DWORD stride = fvf_stride(fvf);
+    for (DWORD i = 0; i < n && i < 8; i++) {
+        const float *f = (const float *)((const uint8_t *)v + i * stride);
+        if (fvf == 0x1c4) d9log("probe: d7 v%lu xyz %.1f,%.1f,%.4f rhw %.4f col %08lx spec %08lx uv %.4f,%.4f", i, f[0], f[1], f[2], f[3],
+                                (unsigned long)((const DWORD *)f)[4], (unsigned long)((const DWORD *)f)[5], f[6], f[7]);
+        else d9log("probe: d7 v%lu fvf %08lx xyz %.1f,%.1f,%.4f", i, fvf, f[0], f[1], f[2]);
+    }
+    DWORD ze = 0, zf = 0, zw = 0, cull = 0, af = 0, ar = 0, sc = 0, fog = 0, lit = 0, cw = 0, srgb = 0;
+    IDirect3DDevice9_GetRenderState(d, D3DRS_ZENABLE, &ze); IDirect3DDevice9_GetRenderState(d, D3DRS_ZFUNC, &zf);
+    IDirect3DDevice9_GetRenderState(d, D3DRS_ZWRITEENABLE, &zw); IDirect3DDevice9_GetRenderState(d, D3DRS_CULLMODE, &cull);
+    IDirect3DDevice9_GetRenderState(d, D3DRS_ALPHAFUNC, &af); IDirect3DDevice9_GetRenderState(d, D3DRS_ALPHAREF, &ar);
+    IDirect3DDevice9_GetRenderState(d, D3DRS_SCISSORTESTENABLE, &sc); IDirect3DDevice9_GetRenderState(d, D3DRS_FOGENABLE, &fog);
+    IDirect3DDevice9_GetRenderState(d, D3DRS_LIGHTING, &lit); IDirect3DDevice9_GetRenderState(d, D3DRS_COLORWRITEENABLE, &cw);
+    IDirect3DDevice9_GetRenderState(d, D3DRS_SRGBWRITEENABLE, &srgb);
+    D3DVIEWPORT9 vp = {0};
+    IDirect3DDevice9_GetViewport(d, &vp);
+    DWORD ca1 = 0, ca2 = 0, aa1 = 0, aa2 = 0, cop1 = 0;
+    IDirect3DDevice9_GetTextureStageState(d, 0, D3DTSS_COLORARG1, &ca1); IDirect3DDevice9_GetTextureStageState(d, 0, D3DTSS_COLORARG2, &ca2);
+    IDirect3DDevice9_GetTextureStageState(d, 0, D3DTSS_ALPHAARG1, &aa1); IDirect3DDevice9_GetTextureStageState(d, 0, D3DTSS_ALPHAARG2, &aa2);
+    IDirect3DDevice9_GetTextureStageState(d, 1, D3DTSS_COLOROP, &cop1);
+    d9log("probe: d7 states z %lu func %lu write %lu cull %lu afunc %lu aref %lu scissor %lu fog %lu light %lu cwrite %lx | "
+          "viewport %lu,%lu %lux%lu z %.2f..%.2f | args c %lu,%lu a %lu,%lu stage1 colorop %lu | in scene %d",
+          ze, zf, zw, cull, af, ar, sc, fog, lit, cw, vp.X, vp.Y, vp.Width, vp.Height, vp.MinZ, vp.MaxZ,
+          ca1, ca2, aa1, aa2, cop1, s->in_scene);
+    (void)srgb;
+    FakeCom *tc = s->d7tex_com[0];
+    if (!tc) return;
+    Surf *sf = (Surf *)tc->owner;
+    static void *dumped[8]; static int nd;
+    d9log("probe: d7 texture surf %p %ux%u fmt %u ck %d", (void *)sf, sf->desc.width, sf->desc.height, sf->desc.fmt, sf->has_ck);
+    for (int i = 0; i < nd; i++) if (dumped[i] == sf) return;
+    if (nd >= 8) return;
+    char dir[MAX_PATH], path[MAX_PATH + 32];
+    DWORD k = GetEnvironmentVariableA("D9R_CTL", dir, sizeof dir);
+    if (!k || k >= sizeof dir) return;
+    char *sl = strrchr(dir, '\\'); if (sl) *sl = 0;
+    snprintf(path, sizeof path, "%s\\d7tex-%p.bmp", dir, (void *)sf);
+    surf_dump(sf, path);
+    dumped[nd++] = sf;
+    d9log("probe: dumped %s", path);
+}
+
 HRESULT WINAPI COMM(d3d7, 25)(void *self, D3DPRIMITIVETYPE t, DWORD fvf, void *v, DWORD n, DWORD flags)   /* DrawPrimitive */
 {
     SEEN(2, 25);
@@ -469,6 +527,7 @@ HRESULT WINAPI COMM(d3d7, 25)(void *self, D3DPRIMITIVETYPE t, DWORD fvf, void *v
     EnterCriticalSection(&g_ras.cs);
     StageFix f;
     d7draw_begin(s, t, fvf, n, &f);
+    if (g_probe) probe_d7draw(s, fvf, v, n);
     HRESULT hr = IDirect3DDevice9_DrawPrimitiveUP(s->dev, t, p, v, fvf_stride(fvf));
     d7draw_end(s, &f);
     LeaveCriticalSection(&g_ras.cs);
