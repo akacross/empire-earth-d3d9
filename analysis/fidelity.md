@@ -19,6 +19,7 @@ The audit read every implemented ras slot that sets device state against its DX7
 ## Checked and matching
 - Slot 13 Draw(polys): world matrix set to identity, CLIPPING TRUE, vertex conversion, scene_polys += n.
 - Slots 17, 20 (the first vertex's UV is rescaled) and 21 (the UV rescale is written back, GE_NOTEX).
+- Re-read against the REA decompiles (2026-12-10): Draw(GEBitmap) 0x10002ce1, Draw(GERhombus) 0x10003235, Draw(GELine) 0x10002f07 (both ends nudged by 0.001), Draw(GEPoint) 0x100030c1 and Draw3DLine 0x10003f14 (transforms, white material, SetShadingColorSource(0), colour 0xffff0000, v wrap, 2400-vertex cap) all match ours.
 - Slot 43 blend factors, 45 cull, 49, 50, 51–56, 58, 60, 64, 65.
 - Slot 61 SetTexture: TOP_MAP, address modes and filters.
 - Set2DMode/Set3DMode (0x1000af11/0x1000b0df) use the per-screen flags +0x6c (3D loaded) and +0x6d (dirty). SetViewport sets the dirty flag.
@@ -40,6 +41,13 @@ The audit read every implemented ras slot that sets device state against its DX7
   but falls back to plain GDI (alpha 0) otherwise. Each icon got a 51x51 alpha-0 box, discarded by the alpha
   test: holes in the build buttons and unit portraits. Our 32-bit DIBs are BI_RGB now; GDI+ leaves the box
   opaque (measured: 0 alpha-0 pixels added, was 2601 per 128x128 icon). Fixed.
+- CopyWithFilter (surface slot 5, which we had called "Stretch"; DX7 0x1000f0a2 -> Copy32BitWithFilter 0x1000f555 /
+  Copy16BitWithFilter 0x1000f0c4) is a CPU bilinear resample through the engine's GEUnpackRed/Green/Blue/Alpha and
+  GEPackColor. Ours point-sampled. The engine builds texture mip levels with it (128->64->32...), so distant terrain
+  sampled sharper, noisier mips than under DX7 (A/B on one save: ~1% of the frame, all distant terrain). Ported with
+  DX7's sample positions and quirks (round to nearest even; a negative fraction is wrapped without moving the index).
+  Verified on logged pixels (exact 2x2 averages, 1.5 -> 2, 50.5 -> 50). D9R_COPYFILTER=0 restores the old path.
+- GERectangle to integer rect: DX7 uses FUN_10010512, an ftol (truncation toward zero); ours rounded. Now truncates.
 - MAXANISOTROPY: DX7 SetTexture (0x1000bf2d) sets min filter 3 (anisotropic) for the engine's filter mode 2 but never
   sets MAXANISOTROPY (stage state 21; the only stage states DX7 sets are 1-6, 11-13 and 16-19), so it stays 1.
   Ours no longer raises it to 8.

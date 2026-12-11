@@ -539,10 +539,75 @@ static long cpu_blit_(Surf *src, const RECT *sr, Surf *dst, const RECT *dr, int 
     return GE_OK;
 }
 
+/* DX7 converts GERectangle floats with FUN_10010512, an ftol: truncation toward zero */
 static RECT ge2rect(const GERect *g)
 {
-    RECT r = { lroundf(g->left), lroundf(g->top), lroundf(g->right), lroundf(g->bottom) };
+    RECT r = { (LONG)g->left, (LONG)g->top, (LONG)g->right, (LONG)g->bottom };
     return r;
+}
+
+/* CopyWithFilter (DX7 0x1000f0a2 -> Copy32BitWithFilter 0x1000f555 / Copy16BitWithFilter 0x1000f0c4): a CPU
+ * bilinear resample. Each destination pixel centre maps back into the source rectangle; the four neighbours
+ * are unpacked and the result packed again with the engine's GEUnpackRed/Green/Blue/Alpha and GEPackColor,
+ * in the source's format. DX7's quirks are kept: indices round to nearest (even), and when the fraction comes
+ * out negative it is wrapped by +1 without moving the index, so the window shifts right by one; there is no
+ * edge clamp (reads here are clamped to the surface, which only matters where DX7 read past it). The engine
+ * builds its mip levels with this (128->64 etc.: an exact 2x2 average). */
+static long copy_filtered(Surf *src, const GERect *sr, Surf *dst, const GERect *dr)
+{
+    View sv, dv; D3DLOCKED_RECT sl, dl;
+    int sk = view_of(src, &sv, &sl, 0);
+    if (!sk) return GE_FAIL;
+    int dk = view_of(dst, &dv, &dl, 1);
+    if (!dk) { if (sk == 2) IDirect3DSurface9_UnlockRect(src->d3dsurf); return GE_FAIL; }
+    LONG t = (LONG)dr->top, b = (LONG)dr->bottom, l = (LONG)dr->left, r = (LONG)dr->right;
+    float fw = dr->right - dr->left, fh = dr->bottom - dr->top;
+    float sx0 = sr->left, sxw = sr->right - sr->left, sy0 = sr->top, syh = sr->bottom - sr->top;
+    unsigned long sfmt = sk == 2 ? 1 : src->desc.fmt, dfmt = dk == 2 ? 1 : dst->desc.fmt;
+    int sbpp = sv.f->bpp, dbpp = dv.f->bpp;
+    if (sfmt != dfmt) {
+        static int n;
+        if (n++ < 3) d9log("CopyWithFilter: format %lu -> %lu (DX7 writes source-format pixels as they are; converted here)", sfmt, dfmt);
+    }
+    for (LONG y = t; y < b; y++) {
+        if (y < 0 || y >= (LONG)dv.h) continue;
+        uint8_t *drow = dv.bits + y * dv.pitch;
+        float fy = (sy0 + syh * ((float)(y - t + 1) * (1.0f / fh) - 1.0f / (fh + fh))) - 0.5f;
+        long iy = lrintf(fy);
+        float ay = fy - (float)iy;
+        if (ay < 0.0f) ay += 1.0f;
+        float wy = 1.0f - ay;
+        long y0 = iy < 0 ? 0 : iy >= (long)sv.h ? (long)sv.h - 1 : iy, y1 = iy + 1 >= (long)sv.h ? (long)sv.h - 1 : iy + 1 < 0 ? 0 : iy + 1;
+        const uint8_t *r0 = sv.bits + y0 * sv.pitch, *r1 = sv.bits + y1 * sv.pitch;
+        for (LONG x = l; x < r; x++) {
+            if (x < 0 || x >= (LONG)dv.w) continue;
+            float fx = (sx0 + sxw * ((float)(x - l + 1) * (1.0f / fw) - 1.0f / (fw + fw))) - 0.5f;
+            long ix = lrintf(fx);
+            float ax = fx - (float)ix;
+            if (ax < 0.0f) ax += 1.0f;
+            float wx = 1.0f - ax;
+            long x0 = ix < 0 ? 0 : ix >= (long)sv.w ? (long)sv.w - 1 : ix, x1 = ix + 1 >= (long)sv.w ? (long)sv.w - 1 : ix + 1 < 0 ? 0 : ix + 1;
+            uint32_t p00 = getpx(r0, x0, sbpp), p01 = getpx(r0, x1, sbpp), p10 = getpx(r1, x0, sbpp), p11 = getpx(r1, x1, sbpp);
+            float c[4];
+            unsigned char (*un[4])(unsigned long, unsigned long) = {E.UnpackRed, E.UnpackGreen, E.UnpackBlue, E.UnpackAlpha};
+            for (int k = 0; k < 4; k++) {
+                float a00 = un[k](sfmt, p00), a01 = un[k](sfmt, p01), a10 = un[k](sfmt, p10), a11 = un[k](sfmt, p11);
+                c[k] = (a01 * ax + a00 * wx) * wy + (a11 * ax + a10 * wx) * ay;
+            }
+            uint32_t out = E.PackColor4(dfmt, lrintf(c[0]), lrintf(c[1]), lrintf(c[2]), lrintf(c[3]));
+            putpx(drow, x, dbpp, out);
+            static int nlog;
+            if (nlog < 4 && x == l + 5 && y == t + 5) {
+                nlog++;
+                d9log("CopyWithFilter %ux%u fmt %lu -> %ux%u fmt %lu: pixel %ld,%ld from %ld,%ld (frac %.2f,%.2f): %08x %08x %08x %08x -> %08x",
+                      sv.w, sv.h, sfmt, dv.w, dv.h, dfmt, x, y, ix, iy, ax, ay, p00, p01, p10, p11, out);
+            }
+        }
+    }
+    if (sk == 2) IDirect3DSurface9_UnlockRect(src->d3dsurf);
+    if (dk == 2) IDirect3DSurface9_UnlockRect(dst->d3dsurf);
+    mark_dirty(dst);
+    return GE_OK;
 }
 
 /* GPU blit onto the back buffer: implemented in ras.c */
@@ -687,6 +752,14 @@ long TC SLOT(srf, 5)(void *self, Surf *dst, GERect *sr, GERect *dr)
     if (dst->kind == SK_BACK && S->kind == SK_MEM) return ras_blit_to_back(S, &s, dst, &d, 0, 1);
     if (S->kind == SK_BACK && dst->kind == SK_MEM && !dst->locked && !dst->textlocked && gpu_save(S, &s, dst, &d) == GE_OK)
         return GE_OK;
+    static int filt = -1;                         /* D9R_COPYFILTER=0: the old nearest-neighbour copy, for A/B tests */
+    if (filt < 0) { char e[4] = ""; GetEnvironmentVariableA("D9R_COPYFILTER", e, sizeof e); filt = e[0] != '0'; }
+    if (filt && S->kind == SK_MEM && dst->kind == SK_MEM && S->desc.fmt < 8 && dst->desc.fmt < 8) {
+        LONGLONG t0 = prof_now();
+        long rv = copy_filtered(S, sr, dst, dr);
+        prof_add(P_CPUBLIT, t0, (uint32_t)((d.right - d.left) * (d.bottom - d.top)));
+        return rv;
+    }
     return cpu_blit(S, &s, dst, &d, 0);
 }
 long TC SLOT(srf, 6)(void *self, unsigned long i) { (void)self; (void)i; return GE_OK; }

@@ -132,6 +132,11 @@ static int bind_engine(void)
     B(Tex_Dereference, "?Dereference@GETexture@@QAEXXZ");
     B(Tex_Promote, "?Promote@GETexture@@QAEJXZ");
     B(PackColor, "?GEPackColor@@YAKKABVGEColor@@M@Z");
+    B(PackColor4, "?GEPackColor@@YAKKKKKK@Z");
+    B(UnpackRed, "?GEUnpackRed@@YAEKK@Z");
+    B(UnpackGreen, "?GEUnpackGreen@@YAEKK@Z");
+    B(UnpackBlue, "?GEUnpackBlue@@YAEKK@Z");
+    B(UnpackAlpha, "?GEUnpackAlpha@@YAEKK@Z");
     B(Xform_Apply, "?Apply@GETransformation@@QBEXABV1@AAV1@@Z");
     B(Color_Normalize, "?Normalize@GEColor@@QAEXXZ");
     B(Plane_IsBelow, "?IsPointOnOrBelowPlane@GE3DPlane@@QBE_NABVGE3DPoint@@@Z");

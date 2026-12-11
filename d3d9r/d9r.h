@@ -262,6 +262,11 @@ typedef struct EngineFns {
     void  (TC *Tex_Dereference)(void *);
     long  (TC *Tex_Promote)(void *);
     unsigned long (*PackColor)(unsigned long fmt, const GEColor *c, float a);
+    unsigned long (*PackColor4)(unsigned long fmt, unsigned long r, unsigned long g, unsigned long b, unsigned long a);
+    unsigned char (*UnpackRed)(unsigned long fmt, unsigned long px);
+    unsigned char (*UnpackGreen)(unsigned long fmt, unsigned long px);
+    unsigned char (*UnpackBlue)(unsigned long fmt, unsigned long px);
+    unsigned char (*UnpackAlpha)(unsigned long fmt, unsigned long px);
     void  (TC *Xform_Apply)(const void *self, const void *other, void *out);
     long  (TC *FontBitmap_Draw)(void *self, void *text, const GERect *r, void *ras, unsigned long id);
     const GE2DPoint *(TC *Window_GetClientOrigin)(void *self);
