@@ -51,7 +51,7 @@ The audit read every implemented ras slot that sets device state against its DX7
   - DX7 RenderFrame copies the frame into that rectangle (byte 0x5d set by the rectangle constructor), or onto the
     whole screen for the full-screen form, through CopyTo (a DirectDraw stretch Blt). So on a 1920x1080
     screen the intro sits in the top-left 640x480, as ours does, unless dreXmod changes the rectangle
-    (dreXmod.dll is packed; not checked).
+    (checked with SkipIntroMovie=0: dreXmod leaves it; all three movies play in the 640x480 rectangle, rest of the screen black, re-work/shots/intro-1).
   - GetIsReady returns byte 0x5b (set after the first frame is copied), GetIsPlaying 0x58, GetJustStarted 0x5c;
     0x5a means finished (last frame, non-looping) and feeds ShouldStop. Ours matches.
   - Sound: Bink on the engine mixer's IDirectSound, as DX7. Checked with the test hook (D9R_TESTMOVIE, now

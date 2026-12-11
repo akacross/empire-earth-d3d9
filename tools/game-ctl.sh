@@ -24,5 +24,5 @@ for i in $(seq 600); do [ -e "$dir/ctl.txt" ] || break; sleep 0.1; done
 for n in "${shots[@]}"; do
     for i in $(seq 600); do [ -s "$dir/$n.bmp" ] && break; sleep 0.1; done
     sleep 0.3
-    magick "$dir/$n.bmp" "$dir/$n.png" && rm -f "$dir/$n.bmp" && echo "$dir/$n.png"
+    magick "$dir/$n.bmp" -alpha off "$dir/$n.png" && rm -f "$dir/$n.bmp" && echo "$dir/$n.png"
 done

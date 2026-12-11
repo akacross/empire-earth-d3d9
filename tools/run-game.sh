@@ -115,7 +115,7 @@ echo "game closed after $(( $(date +%s) - start ))s"
 if [ -d "$bmpdir" ]; then
     for b in "$bmpdir"/*.bmp; do
         [ -e "$b" ] || continue
-        magick "$b" "$out/backbuffer-$(basename "${b%.bmp}" | sed 's/^shot//').png"
+        magick "$b" -alpha off "$out/backbuffer-$(basename "${b%.bmp}" | sed 's/^shot//').png"
     done
     [ "$keep" = 1 ] || rm -rf "$bmpdir"
 fi
