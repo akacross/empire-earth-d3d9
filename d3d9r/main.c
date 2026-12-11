@@ -41,6 +41,7 @@ void d9_unimpl(int code, void *self)
 }
 
 /* ---------------------------------------------------------------- timing probes */
+static void slotcount_log(void);
 static LONGLONG g_qpf, g_win_start, g_last_frame;
 static LONGLONG g_pt[P_NCAT]; static uint32_t g_pn[P_NCAT]; static uint64_t g_pa[P_NCAT];
 static uint32_t g_frames, g_windows;
@@ -70,10 +71,43 @@ void prof_frame(void)
                               (double)g_pa[i] / g_frames);
         d9log("%s", buf);
     }
+    slotcount_log();
     memset(g_pt, 0, sizeof g_pt); memset(g_pn, 0, sizeof g_pn); memset(g_pa, 0, sizeof g_pa);
     g_frames = 0; g_win_start = now;
     g_va_new = g_va_calls = 0;
     (void)g_last_frame;
+}
+
+/* D9R_SLOTCOUNT=1: count the engine's calls per rasterizer slot through a thunk table, logged each second */
+#define NSLOT 82   /* ras_vtbl (vtables.c) */
+static volatile LONG g_slotn[NSLOT];
+static void *g_count_vt[NSLOT];
+static int g_slotcount;
+static void slotcount_install(void)
+{
+    char v[8];
+    if (!GetEnvironmentVariableA("D9R_SLOTCOUNT", v, sizeof v) || v[0] != '1') return;
+    uint8_t *code = VirtualAlloc(NULL, NSLOT * 16, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
+    if (!code) return;
+    for (unsigned i = 0; i < NSLOT; i++) {
+        uint8_t *t = code + i * 16;
+        t[0] = 0xff; t[1] = 0x05; *(uint32_t *)(t + 2) = (uint32_t)(uintptr_t)&g_slotn[i];   /* inc dword [n] */
+        t[6] = 0xe9; *(int32_t *)(t + 7) = (int32_t)((uint8_t *)ras_vtbl[i] - (t + 11));    /* jmp slot */
+        g_count_vt[i] = t;
+    }
+    g_ras.base.vt = g_count_vt;
+    g_slotcount = 1;
+    d9log("D9R_SLOTCOUNT: counting %u rasterizer slots", (unsigned)NSLOT);
+}
+static void slotcount_log(void)
+{
+    if (!g_slotcount) return;
+    char buf[1400]; int n = snprintf(buf, sizeof buf, "slots/s:");
+    for (unsigned i = 0; i < NSLOT && n < (int)sizeof buf - 16; i++) {
+        LONG c = InterlockedExchange(&g_slotn[i], 0);
+        if (c) n += snprintf(buf + n, sizeof buf - n, " %u:%ld", i, c);
+    }
+    d9log("%s", buf);
 }
 
 static void dump_unimpl_counts(void)
@@ -172,6 +206,7 @@ int d9_init(void)
     E.UString_ctor(g_name, RENDERER_NAME);
     E.Ras_ctor(&g_ras, g_name);           /* engine base constructor */
     g_ras.base.vt = ras_vtbl;              /* our vtable over the engine's */
+    slotcount_install();
     d9log("rasterizer %p constructed (base %u bytes, ours %u)", (void *)&g_ras,
           (unsigned)sizeof(GERasterizerBase), (unsigned)sizeof(Ras));
     g_init_ok = 1;
