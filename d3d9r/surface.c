@@ -273,6 +273,35 @@ IDirect3DTexture9 *surf_texture(Surf *s, IDirect3DDevice9 *dev)
     return top->tex;
 }
 
+/* debug (ctl "probe"): write a surface's top level as it would be uploaded, colour and alpha side by side */
+void surf_dump(Surf *s, const char *path)
+{
+    Surf *top = s->parent ? s->parent : s;
+    if (!top->bits || top->desc.fmt == 8) return;
+    uint32_t w = top->desc.width, h = top->desc.height;
+    uint32_t *buf = malloc((size_t)w * h * 4), *out = malloc((size_t)w * 2 * h * 4);
+    if (buf && out) {
+        D3DLOCKED_RECT lr = {(INT)(w * 4), buf};
+        convert_level(top, &lr, 0);
+        for (uint32_t y = 0; y < h; y++)
+            for (uint32_t x = 0; x < w; x++) {
+                uint32_t c = buf[y * w + x], a = c >> 24;
+                out[y * w * 2 + x] = c | 0xff000000;
+                out[y * w * 2 + w + x] = 0xff000000 | a << 16 | a << 8 | a;
+            }
+        HANDLE f = CreateFileA(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
+        if (f != INVALID_HANDLE_VALUE) {
+            DWORD row = w * 2 * 4, wr;
+            BITMAPFILEHEADER fh = {0x4d42, (DWORD)(sizeof fh + sizeof(BITMAPINFOHEADER) + row * h), 0, 0, sizeof fh + sizeof(BITMAPINFOHEADER)};
+            BITMAPINFOHEADER ih = {sizeof ih, (LONG)(w * 2), -(LONG)h, 1, 32, BI_RGB, row * h, 0, 0, 0, 0};
+            WriteFile(f, &fh, sizeof fh, &wr, NULL); WriteFile(f, &ih, sizeof ih, &wr, NULL);
+            WriteFile(f, out, row * h, &wr, NULL);
+            CloseHandle(f);
+        }
+    }
+    free(buf); free(out);
+}
+
 /* after a CPU-side change: the CPU copy is now the current one (pull a pending GPU copy in first) */
 static void mark_dirty(Surf *s) { if (s->gpu_valid) sync_cpu(s); (s->parent ? s->parent : s)->dirty = 1; }
 
@@ -564,6 +593,25 @@ static void log_front(const char *slot, Surf *src, Surf *dst, const RECT *sr, co
           n, slot, src->kind, sr->left, sr->top, sr->right, sr->bottom, dst->kind, dr->left, dr->top, ck, b,
           (unsigned long)((char *)ret - (char *)m), ret, (unsigned long)g_cursor_frame, in_scene);
 }
+/* debug (D9R_SURFTRACE=1): writes into 32-bit icon-sized textures, with the engine call site */
+static int surftrace_on(Surf *s)
+{
+    static int on = -1;
+    if (on < 0) { char e[4] = ""; GetEnvironmentVariableA("D9R_SURFTRACE", e, sizeof e); on = e[0] == '1'; }
+    return on && s->kind == SK_MEM && s->desc.fmt == 0 && (s->desc.width == 128 || s->desc.width == 64) && s->desc.width == s->desc.height;
+}
+static void surftrace(Surf *s, const char *what, void *ret)
+{
+    static unsigned n;
+    if (n++ > 400) return;
+    HMODULE m = NULL; char name[MAX_PATH] = "?";
+    if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCSTR)ret, &m))
+        GetModuleFileNameA(m, name, sizeof name);
+    const char *b = strrchr(name, '\\'); b = b ? b + 1 : name;
+    d9log("surftrace %p %ux%u: %s, from %s+0x%lx", (void *)s, s->desc.width, s->desc.height, what, b,
+          (unsigned long)((char *)ret - (char *)m));
+}
+
 /* copies to or from the front surface: see ras_front_begin */
 static long front_copy(Surf *src, const RECT *sr, Surf *dst, const RECT *dr, int use_ck)
 {
@@ -591,14 +639,34 @@ void *TC SLOT(srf, 0)(void *self, unsigned int flags)   /* scalar deleting destr
     return self;
 }
 long TC SLOT(srf, 1)(void *self, void *other) { (void)self; (void)other; return GE_OK; }
-long TC SLOT(srf, 2)(void *self, GERect *r, GEColor *c, float a) { RECT rr = ge2rect(r); return fill(S, &rr, c, a); }
-long TC SLOT(srf, 3)(void *self, GEColor *c, float a) { return fill(S, NULL, c, a); }
+long TC SLOT(srf, 2)(void *self, GERect *r, GEColor *c, float a)
+{
+    RECT rr = ge2rect(r);
+    if (surftrace_on(S)) {
+        char t[160]; snprintf(t, sizeof t, "fill %ld,%ld-%ld,%ld rgb %.2f,%.2f,%.2f a %.2f", rr.left, rr.top, rr.right, rr.bottom, c->r, c->g, c->b, a);
+        surftrace(S, t, __builtin_return_address(0));
+    }
+    return fill(S, &rr, c, a);
+}
+long TC SLOT(srf, 3)(void *self, GEColor *c, float a)
+{
+    if (surftrace_on(S)) {
+        char t[160]; snprintf(t, sizeof t, "fill all rgb %.2f,%.2f,%.2f a %.2f", c->r, c->g, c->b, a);
+        surftrace(S, t, __builtin_return_address(0));
+    }
+    return fill(S, NULL, c, a);
+}
 
 long TC SLOT(srf, 4)(void *self, Surf *dst, GERect *sr, GERect *dr, unsigned char ck)
 {
     RECT s = ge2rect(sr), d = ge2rect(dr);
     if (!dst) return GE_FAIL;
     log_front("Copy", S, dst, &s, &d, ck, __builtin_return_address(0));
+    if (surftrace_on(dst)) {
+        char t[200]; snprintf(t, sizeof t, "Copy from %p(kind %d %ux%u fmt %u ck %d) %ld,%ld-%ld,%ld -> %ld,%ld-%ld,%ld use_ck %d", (void *)S, S->kind,
+                              S->desc.width, S->desc.height, S->desc.fmt, S->has_ck, s.left, s.top, s.right, s.bottom, d.left, d.top, d.right, d.bottom, ck);
+        surftrace(dst, t, __builtin_return_address(0));
+    }
     if (S->kind == SK_FRONT || dst->kind == SK_FRONT) return front_copy(S, &s, dst, &d, ck);
     if (dst->kind == SK_BACK && S->kind == SK_MEM) return ras_blit_to_back(S, &s, dst, &d, ck, 0);
     if (S->kind == SK_BACK && dst->kind == SK_MEM && !dst->locked && !dst->textlocked && gpu_save(S, &s, dst, &d) == GE_OK)
@@ -610,6 +678,11 @@ long TC SLOT(srf, 5)(void *self, Surf *dst, GERect *sr, GERect *dr)
     RECT s = ge2rect(sr), d = ge2rect(dr);
     if (!dst) return GE_FAIL;
     log_front("Stretch", S, dst, &s, &d, 0, __builtin_return_address(0));
+    if (surftrace_on(dst)) {
+        char t[200]; snprintf(t, sizeof t, "Stretch from %p(kind %d %ux%u fmt %u ck %d) %ld,%ld-%ld,%ld -> %ld,%ld-%ld,%ld use_ck %d", (void *)S, S->kind,
+                              S->desc.width, S->desc.height, S->desc.fmt, S->has_ck, s.left, s.top, s.right, s.bottom, d.left, d.top, d.right, d.bottom, 0);
+        surftrace(dst, t, __builtin_return_address(0));
+    }
     if (S->kind == SK_FRONT || dst->kind == SK_FRONT) return front_copy(S, &s, dst, &d, 0);
     if (dst->kind == SK_BACK && S->kind == SK_MEM) return ras_blit_to_back(S, &s, dst, &d, 0, 1);
     if (S->kind == SK_BACK && dst->kind == SK_MEM && !dst->locked && !dst->textlocked && gpu_save(S, &s, dst, &d) == GE_OK)
@@ -639,6 +712,7 @@ unsigned long TC SLOT(srf, 25)(void *self) { return S->desc.width; }
 
 long TC SLOT(srf, 26)(void *self)                         /* Lock */
 {
+    if (surftrace_on(S)) surftrace(S, "Lock", __builtin_return_address(0));
     if (S->kind == SK_BACK) {
         D3DLOCKED_RECT lr;
         LONGLONG t0 = prof_now();
@@ -667,6 +741,7 @@ void TC SLOT(srf, 28)(void *self, GEColor *c)             /* SetTransparencyColo
 long TC SLOT(srf, 29)(void *self)                         /* TextLock */
 {
     if (S->textlocked) return GE_BADSTATE;
+    if (surftrace_on(S)) surftrace(S, "TextLock", __builtin_return_address(0));
     if (S->kind == SK_BACK) {
         LONGLONG t0 = prof_now();
         HRESULT hr = IDirect3DSurface9_GetDC(S->d3dsurf, &S->backdc);

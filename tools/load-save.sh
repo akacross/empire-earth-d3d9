@@ -22,5 +22,6 @@ y=$(awk -v i="$idx" 'BEGIN { printf "%d", 160 + (i - 1) * 28.7 }')
 echo "loading '$name' (row $idx)"
 log="$G/d3d9-renderer/log.txt"
 for i in $(seq 180); do grep -q "568 vertex accessor" "$log" 2>/dev/null && break; sleep 1; done
-"$ROOT/tools/game-ctl.sh" "$dir" 'click 940 360' 'wait 2500' 'click 1400 635' 'wait 2500' \
+# the main menu ignores clicks for a moment after the intro movies
+"$ROOT/tools/game-ctl.sh" "$dir" 'wait 4000' 'click 940 360' 'wait 2500' 'click 1400 635' 'wait 2500' \
     "click 500 $y" 'wait 800' 'click 940 1010' 'wait 20000' 'shot loaded'

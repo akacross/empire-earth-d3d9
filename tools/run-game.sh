@@ -15,6 +15,8 @@
 #
 # The renderer also reads commands from DIR/ctl.txt (D9R_CTL): send them with tools/game-ctl.sh DIR,
 # e.g. to click through the menus into a saved game.
+# D9R_SURFTRACE=1 in the environment logs GDI, fill and copy writes into icon-sized textures with the
+# calling module ("dctrace"/"surftrace" in log.txt); ctl "probe" also dumps the textures bitmaps use.
 #
 # Afterwards the folder holds the screenshots (PNG), log.txt from this run, the crash-log entries
 # written during the run, and summary.txt (perf lines, read-backs, unimplemented slots, exceptions).

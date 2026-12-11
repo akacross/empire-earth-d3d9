@@ -891,6 +891,43 @@ static void draw_tris(DevState *s, const uint16_t *idx, UINT nidx, const Vtx *v,
     IDirect3DDevice9_DrawIndexedPrimitiveUP(s->dev, D3DPT_TRIANGLELIST, 0, nv, nidx / 3, idx, D3DFMT_INDEX16, v, sizeof(Vtx));
 }
 
+extern int g_probe;
+void surf_dump(Surf *s, const char *path);
+/* debug (ctl "probe"): what each bitmap quad samples, and a dump of each texture page it uses */
+static void probe_bitmap(DevState *s, uint8_t *tex, const Vtx *v, float scale)
+{
+    static void *dumped[32]; static int ndumped;
+    Surf *sf = tex_surface(tex);
+    Surf *top = sf ? (sf->parent ? sf->parent : sf) : NULL;
+    d9log("probe: bitmap tex %p surf %p %ux%u fmt %u ck %d gpu %d scale %.4f off %.4f,%.4f | xy %.0f,%.0f %.0f,%.0f %.0f,%.0f %.0f,%.0f | uv %.4f,%.4f %.4f,%.4f %.4f,%.4f %.4f,%.4f | col %08lx",
+          (void *)tex, (void *)top, top ? top->desc.width : 0, top ? top->desc.height : 0, top ? top->desc.fmt : 0,
+          top ? top->has_ck : 0, top ? top->gpu_valid : 0, scale, *(float *)(tex + 0x2c), *(float *)(tex + 0x30),
+          v[0].x, v[0].y, v[1].x, v[1].y, v[2].x, v[2].y, v[3].x, v[3].y,
+          v[0].u, v[0].v, v[1].u, v[1].v, v[2].u, v[2].v, v[3].u, v[3].v, (unsigned long)v[0].color);
+    {
+        DWORD ab = 0, at = 0, af = 0, ar = 0, sb = 0, db = 0, aop = 0, aa1 = 0, aa2 = 0, cop = 0;
+        IDirect3DDevice9 *d = s->dev;
+        IDirect3DDevice9_GetRenderState(d, D3DRS_ALPHABLENDENABLE, &ab); IDirect3DDevice9_GetRenderState(d, D3DRS_ALPHATESTENABLE, &at);
+        IDirect3DDevice9_GetRenderState(d, D3DRS_ALPHAFUNC, &af); IDirect3DDevice9_GetRenderState(d, D3DRS_ALPHAREF, &ar);
+        IDirect3DDevice9_GetRenderState(d, D3DRS_SRCBLEND, &sb); IDirect3DDevice9_GetRenderState(d, D3DRS_DESTBLEND, &db);
+        IDirect3DDevice9_GetTextureStageState(d, 0, D3DTSS_COLOROP, &cop); IDirect3DDevice9_GetTextureStageState(d, 0, D3DTSS_ALPHAOP, &aop);
+        IDirect3DDevice9_GetTextureStageState(d, 0, D3DTSS_ALPHAARG1, &aa1); IDirect3DDevice9_GetTextureStageState(d, 0, D3DTSS_ALPHAARG2, &aa2);
+        d9log("probe:   states blend %lu (%lu,%lu) atest %lu func %lu ref %lu | colorop %lu alphaop %lu args %lu,%lu | d7 rs27 %lu rs15 %lu rs41 %lu | tex modes %lu/%lu",
+              ab, sb, db, at, af, ar, cop, aop, aa1, aa2, s->rs[27], s->rs[15], s->rs[41],
+              (unsigned long)(((uint32_t *)tex)[4] & 3), (unsigned long)(((uint32_t *)tex)[5] & 3));
+    }
+    if (!top || ndumped >= 32) return;
+    for (int i = 0; i < ndumped; i++) if (dumped[i] == top) return;
+    char dir[MAX_PATH], path[MAX_PATH + 32];
+    DWORD n = GetEnvironmentVariableA("D9R_CTL", dir, sizeof dir);
+    if (!n || n >= sizeof dir) return;
+    char *sl = strrchr(dir, '\\'); if (sl) *sl = 0;
+    snprintf(path, sizeof path, "%s\\tex-%p.bmp", dir, (void *)top);
+    surf_dump(top, path);
+    dumped[ndumped++] = top;
+    d9log("probe: dumped %s", path);
+}
+
 long TC SLOT(ras, 21)(void *self, uint8_t *bmp, unsigned long id)        /* Draw(GEBitmap*) */
 {
     DevState *s = dst(R, id);
@@ -917,6 +954,7 @@ long TC SLOT(ras, 21)(void *self, uint8_t *bmp, unsigned long id)        /* Draw
         const float *p = (const float *)(va->data + i * 32);
         v[i] = (Vtx){p[0], p[1], p[2], p[3], p[4], p[5], 0xffffffff, p[6], p[7]};
     }
+    if (g_probe) probe_bitmap(s, tex, v, scale);
     draw_tris(s, q, 6, v, 4);
 out:
     LeaveCriticalSection(&R->cs);

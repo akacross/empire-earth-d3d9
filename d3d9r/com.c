@@ -210,15 +210,49 @@ HRESULT WINAPI COMM(dds7, 29)(void *self, DWORD flags, DWORD *key)       /* SetC
     (s->parent ? s->parent : s)->dirty = 1;
     return 0;
 }
+/* debug (D9R_SURFTRACE=1): who draws with GDI into which surface, and how many pixels end with alpha 0 */
+static unsigned zero_alpha(Surf *s)
+{
+    if (!s->bits || s->desc.fmt != 0) return 0;
+    unsigned n = 0;
+    for (uint32_t y = 0; y < s->desc.height; y++)
+        for (uint32_t x = 0; x < s->desc.width; x++) n += ((const uint32_t *)(s->bits + y * s->pitch))[x] >> 24 == 0;
+    return n;
+}
+static int dctrace(void)
+{
+    static int on = -1;
+    if (on < 0) { char e[4] = ""; GetEnvironmentVariableA("D9R_SURFTRACE", e, sizeof e); on = e[0] == '1'; }
+    return on;
+}
+static void dclog(Surf *s, const char *what, void *ret)
+{
+    static unsigned n;
+    if (n++ > 300) return;
+    HMODULE m = NULL; char name[MAX_PATH] = "?";
+    if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCSTR)ret, &m))
+        GetModuleFileNameA(m, name, sizeof name);
+    const char *b = strrchr(name, '\\'); b = b ? b + 1 : name;
+    d9log("dctrace %p %ux%u fmt %u kind %d: %s, alpha-0 pixels %u, from %s+0x%lx", (void *)s, s->desc.width, s->desc.height,
+          s->desc.fmt, s->kind, what, zero_alpha(s), b, (unsigned long)((char *)ret - (char *)m));
+}
 HRESULT WINAPI COMM(dds7, 17)(void *self, HDC *dc)                       /* GetDC */
 {
     SEEN(1, 17);
     Surf *s = SV(self);
+    if (dctrace() && s->kind == SK_MEM) dclog(s, "GetDC", __builtin_return_address(0));
     if (((long (TC *)(void *))srfvt(s)[29])(s) != GE_OK) return E_FAIL_;
     *dc = ((HDC (TC *)(void *))srfvt(s)[22])(s);
     return *dc ? 0 : E_FAIL_;
 }
-HRESULT WINAPI COMM(dds7, 26)(void *self, HDC dc) { SEEN(1, 26); Surf *s = SV(self); ((long (TC *)(void *))srfvt(s)[30])(s); return 0; }
+HRESULT WINAPI COMM(dds7, 26)(void *self, HDC dc)                        /* ReleaseDC */
+{
+    SEEN(1, 26);
+    Surf *s = SV(self);
+    ((long (TC *)(void *))srfvt(s)[30])(s);
+    if (dctrace() && s->kind == SK_MEM) dclog(s, "ReleaseDC", __builtin_return_address(0));
+    return 0;
+}
 HRESULT WINAPI COMM(dds7, 21)(void *self, DWORD *pf) { SEEN(1, 21); if (pf) fmt_pf(SV(self)->desc.fmt, (uint32_t *)pf); return 0; }
 
 static void fill_desc(Surf *s, DDSD2 *d)
@@ -240,6 +274,7 @@ HRESULT WINAPI COMM(dds7, 25)(void *self, RECT *r, DDSD2 *d, DWORD flags, HANDLE
 {
     SEEN(1, 25);
     Surf *s = SV(self);
+    if (dctrace() && s->kind == SK_MEM) dclog(s, "Lock", __builtin_return_address(0));
     if (((long (TC *)(void *))srfvt(s)[26])(s) != GE_OK) return E_FAIL_;
     if (d) {
         fill_desc(s, d);
@@ -250,7 +285,14 @@ HRESULT WINAPI COMM(dds7, 25)(void *self, RECT *r, DDSD2 *d, DWORD flags, HANDLE
     }
     return 0;
 }
-HRESULT WINAPI COMM(dds7, 32)(void *self, RECT *r) { SEEN(1, 32); Surf *s = SV(self); ((long (TC *)(void *))srfvt(s)[31])(s); return 0; }
+HRESULT WINAPI COMM(dds7, 32)(void *self, RECT *r)                       /* Unlock */
+{
+    SEEN(1, 32);
+    Surf *s = SV(self);
+    ((long (TC *)(void *))srfvt(s)[31])(s);
+    if (dctrace() && s->kind == SK_MEM) dclog(s, "Unlock", __builtin_return_address(0));
+    return 0;
+}
 
 /* ---------------------------------------------------------------- IDirect3DDevice7 */
 #define DS(self) OWN(DevState *)
