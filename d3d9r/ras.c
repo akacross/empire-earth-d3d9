@@ -506,6 +506,8 @@ void input_button(int i, int down);
 void input_key(int dik, int down);
 void input_set_pos(LONG x, LONG y);
 int input_busy(void);
+int sdlin_nudge_cursor(LONG dx, LONG dy);
+void sdlin_synthetic(DWORD ms);
 extern volatile LONG g_cursor_x, g_cursor_y;
 extern volatile DWORD g_cursor_frame;
 void (*g_ctl_shot)(const char *path);           /* set by dx7pass.c: shots from DX7's render target */
@@ -561,14 +563,14 @@ void ctl_hook(DevState *s)
                     if (!sy) sy = ey;
                     if (sx > 64) sx = 64; else if (sx < -64) sx = -64;
                     if (sy > 64) sy = 64; else if (sy < -64) sy = -64;
-                    input_move(sx, sy);
+                    if (!sdlin_nudge_cursor(ex, ey)) input_move(sx, sy);   /* SDL input: the whole error at once */
                     snprintf(follow, sizeof follow, "__goto %d %d\n", a, b);
                 } else d9log("ctl: cursor at %ld,%ld (wanted %d,%d)", g_cursor_x, g_cursor_y, a, b);
             } else if (now - t_start < 6000) snprintf(follow, sizeof follow, "__goto %d %d\n", a, b);
             else d9log("ctl: no cursor position seen");
             resume = now + 30;
         }
-        else if (!strcmp(cmd, "rel")) { input_move(a, b); resume = now + 80; }
+        else if (!strcmp(cmd, "rel")) { if (!sdlin_nudge_cursor(a, b)) input_move(a, b); resume = now + 80; }
         else if (!strcmp(cmd, "click") || !strcmp(cmd, "rclick")) {
             snprintf(follow, sizeof follow, "move %d %d\n__down %d\n__up %d\n", a, b, cmd[0] == 'r', cmd[0] == 'r');
         }
@@ -576,6 +578,7 @@ void ctl_hook(DevState *s)
             /* DirectInput for the menus, window messages as well (at the cursor's save-under corner) */
             int down = cmd[2] == 'd';
             input_button(a, down);
+            sdlin_synthetic(400);
             LPARAM lp = MAKELPARAM(g_cursor_x < 0 ? 0 : g_cursor_x, g_cursor_y < 0 ? 0 : g_cursor_y);
             WPARAM wp = down ? (a ? MK_RBUTTON : MK_LBUTTON) : 0;
             PostMessageA(s->hwnd, WM_MOUSEMOVE, wp, lp);

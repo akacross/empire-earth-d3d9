@@ -132,8 +132,14 @@ void sdlin_ev_key(int sc, int down)
     if (g_kbd.acquired && !g_kbd.real) q_push(&g_kbd.q, (DWORD)k, g_keys[k]);
 }
 
+/* D9R_CTL posts window messages along with its synthetic clicks; SDL would read them as real mouse input at
+ * window (not game) coordinates and press the button a second time, so its mouse events are dropped meanwhile */
+static volatile DWORD g_synth_until;
+void sdlin_synthetic(DWORD ms) { g_synth_until = GetTickCount() + ms; }
+static int synthetic(void) { return (LONG)(g_synth_until - GetTickCount()) > 0; }
 void sdlin_ev_motion(float x, float y, float dx, float dy)
 {
+    if (synthetic()) return;
     g_mx += dx * scale_x(); g_my += dy * scale_y();
     g_px = x; g_py = y; g_ptime = GetTickCount();
     /* DirectInput buffers movement too, and ISMouse::Refresh reads GetDeviceState only when the buffer gave it
@@ -146,6 +152,7 @@ void sdlin_ev_motion(float x, float y, float dx, float dy)
 
 void sdlin_ev_button(int b, int down)
 {
+    if (synthetic()) return;
     int i = b == 1 ? 0 : b == 3 ? 1 : b == 2 ? 2 : b == 4 ? 3 : -1;   /* SDL left, middle, right, X1 -> DI 0, 2, 1, 3 */
     if (i < 0) return;
     if (g_nev++ < 30) d9log("sdl input: button %d %s", i, down ? "down" : "up");
@@ -308,25 +315,46 @@ static long __stdcall dev_unacquire(FakeDev *d)
  * Instead the position is written into the game's cursor object (EXE global 0x931924: floats x +4, y +8, kept in
  * [+0x18, +0x1c) x [+0x20, +0x14) by 0x51b31c), and no movement is reported. */
 int input_busy(void);
+/* the game's cursor object (floats: x +4, y +8, bounds bottom +0x14, left +0x18, right +0x1c, top +0x20), or NULL */
+static float *cursor_obj(void)
+{
+    uint8_t **slot = (uint8_t **)((uint8_t *)GetModuleHandleA(NULL) + (0x931924 - 0x400000));
+    float *f = (float *)*slot;
+    if (!f || IsBadWritePtr(f, 0x24)) return NULL;
+    float bottom = f[0x14 / 4], left = f[0x18 / 4], right = f[0x1c / 4], top = f[0x20 / 4];
+    if (!(right > left && bottom > top && right - left <= 16384 && bottom - top <= 16384)) return NULL;
+    return f;
+}
+static void cursor_put(float *f, float x, float y)
+{
+    float bottom = f[0x14 / 4], left = f[0x18 / 4], right = f[0x1c / 4], top = f[0x20 / 4];
+    if (x < left) x = left; else if (x >= right) x = right - 1;
+    if (y < top) y = top; else if (y >= bottom) y = bottom - 1;
+    f[1] = x; f[2] = y;
+}
+/* D9R_CTL moves on the stand-in: move the game's cursor by (dx, dy) directly, as the real pointer does; counts
+ * would be scaled by the game (see place_cursor). 0 when the stand-in isn't in use. */
+int sdlin_nudge_cursor(LONG dx, LONG dy)
+{
+    if (!g_be || g_attached != 1 || g_mouse.real) return 0;
+    float *f = cursor_obj();
+    if (!f) return 0;
+    cursor_put(f, f[1] + (float)dx, f[2] + (float)dy);
+    g_mx = g_my = 0;
+    return 1;
+}
 static int place_cursor(void)
 {
     if (!g_focus || g_px < 0 || input_busy()) return 0;
     static DWORD placed_at;                       /* only after the pointer moved: a still pointer doesn't pin the
-                                                   * cursor (tools/game-ctl.sh moves it between pointer moves) */
-    uint8_t **slot = (uint8_t **)((uint8_t *)GetModuleHandleA(NULL) + (0x931924 - 0x400000));
-    uint8_t *c = *slot;
-    if (!c || IsBadWritePtr(c, 0x24)) return 0;
-    float *f = (float *)c;
-    float bottom = f[0x14 / 4], left = f[0x18 / 4], right = f[0x1c / 4], top = f[0x20 / 4];
-    if (!(right > left && bottom > top && right - left <= 16384 && bottom - top <= 16384)) return 0;
-    float x = g_px * scale_x(), y = g_py * scale_y();
-    if (x < left) x = left; else if (x >= right) x = right - 1;
-    if (y < top) y = top; else if (y >= bottom) y = bottom - 1;
+                                                   * cursor (D9R_CTL moves it between pointer moves) */
+    float *f = cursor_obj();
+    if (!f) return 0;
     static int logged;
-    if (!logged++) d9log("sdl input: windowed cursor placed directly (cursor object %p, bounds %.0f,%.0f-%.0f,%.0f)", (void *)c, left, top, right, bottom);
+    if (!logged++) d9log("sdl input: cursor placed directly (cursor object %p, bounds %.0f,%.0f-%.0f,%.0f)", (void *)f, f[6], f[8], f[7], f[5]);
     if (placed_at == g_ptime) return 1;
     placed_at = g_ptime;
-    f[1] = x; f[2] = y;
+    cursor_put(f, g_px * scale_x(), g_py * scale_y());
     g_mx = g_my = 0;
     return 1;
 }
