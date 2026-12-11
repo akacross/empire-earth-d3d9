@@ -154,6 +154,30 @@ long TC SLOT(scr, 1)(void *self, GESurfDesc *d, Surf **out)               /* Cre
     return GE_OK;
 }
 
+/* Test switch D9R_WINDOWED=1: the game's main window becomes a normal captioned window (client area the mode
+ * size, not topmost) instead of a borderless one covering the screen, and loss of focus is hidden from the
+ * game, so it keeps running and taking ctl commands while other windows are in front. The engine still
+ * sees a fullscreen screen; only the window differs. */
+int d9_windowed(void)
+{
+    static int on = -1;
+    if (on < 0) { char e[4] = ""; GetEnvironmentVariableA("D9R_WINDOWED", e, sizeof e); on = e[0] == '1'; }
+    return on;
+}
+static WNDPROC g_game_proc;
+static LRESULT CALLBACK keep_active_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
+{
+    switch (m) {
+    case WM_ACTIVATEAPP: if (!wp) wp = TRUE; break;
+    case WM_ACTIVATE: if (LOWORD(wp) == WA_INACTIVE) wp = WA_ACTIVE; break;
+    case WM_NCACTIVATE: if (!wp) return DefWindowProcA(h, m, wp, lp);   /* caption drawn inactive, game not told */
+                        break;
+    case WM_KILLFOCUS: return 0;
+    case WM_SYSCOMMAND: if ((wp & 0xfff0) == SC_MINIMIZE) return 0; break;
+    }
+    return CallWindowProcA(g_game_proc, h, m, wp, lp);
+}
+
 /* CreateAWindow(pos, w, h, class, title, out, style, parent) */
 long TC SLOT(scr, 2)(void *self, const GE2DPoint *pos, unsigned long w, unsigned long h, uint8_t *cls, uint8_t *title,
                      GEWindow **out, unsigned long style, GEWindow *parent)
@@ -174,7 +198,35 @@ long TC SLOT(scr, 2)(void *self, const GE2DPoint *pos, unsigned long w, unsigned
     } else {
         ws = 0x90000000;
     }
-    HWND hwnd = CreateWindowExA(8, c, t, ws, x, y, ww, hh, ph, NULL, *E.GEScreen_sInstance, NULL);
+    DWORD ex = 8;                                 /* WS_EX_TOPMOST */
+    int keep_active = 0;
+    if (style == 0 && !parent && d9_windowed()) {
+        /* the client area is the mode size scaled down to fit the work area with its frame (a window larger than
+         * the screen gets clamped by the window manager); the back buffer stays the mode size and Present scales */
+        ws = WS_VISIBLE | WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
+        RECT wa = {0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)};
+        SystemParametersInfoA(SPI_GETWORKAREA, 0, &wa, 0);
+        RECT fr = {0, 0, 100, 100};
+        AdjustWindowRect(&fr, ws, FALSE);
+        LONG fw = fr.right - fr.left - 100, fh = fr.bottom - fr.top - 100;
+        float k = 1.0f, kx = (float)(wa.right - wa.left - fw - 32) / (float)w, ky = (float)(wa.bottom - wa.top - fh - 32 - 28) / (float)h;
+        if (kx < k) k = kx;
+        if (ky < k) k = ky;
+        if (k < 0.25f) k = 0.25f;
+        RECT r = {0, 0, (LONG)(w * k + 0.5f), (LONG)(h * k + 0.5f)};
+        AdjustWindowRect(&r, ws, FALSE);
+        ww = r.right - r.left; hh = r.bottom - r.top;
+        x = wa.left + 16; y = wa.top + 16;
+        ex = 0;
+        keep_active = 1;
+    }
+    HWND hwnd = CreateWindowExA(ex, c, t, ws, x, y, ww, hh, ph, NULL, *E.GEScreen_sInstance, NULL);
+    if (hwnd && keep_active) {
+        g_game_proc = (WNDPROC)SetWindowLongPtrA(hwnd, GWLP_WNDPROC, (LONG_PTR)keep_active_proc);
+        RECT cr; GetClientRect(hwnd, &cr);
+        d9log("D9R_WINDOWED: window %p is captioned, client %ldx%ld (game %lux%lu, scaled by Present), focus loss hidden from the game",
+              (void *)hwnd, cr.right, cr.bottom, w, h);
+    }
     d9log("CreateAWindow('%s', '%s', %d,%d %lux%lu style %lu) -> %p", c ? c : "", t ? t : "", x, y, w, h, style, (void *)hwnd);
     if (!hwnd) { *out = NULL; return GE_FAIL; }
     GEWindow *g = calloc(1, sizeof *g);

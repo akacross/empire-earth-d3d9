@@ -252,7 +252,8 @@ long TC SLOT(ras, 0)(void *self, unsigned long id, void *texmgr, GEWindow *win, 
     else { s->bbw = win->width; s->bbh = win->height; }
     d9log("ActivateScreen id %lu: hwnd %p %ux%u (%s, mode %ux%u), bb %lu, z %d fmt %lu", id, win->hwnd,
           s->bbw, s->bbh, sc->fullscreen ? "fullscreen" : "windowed", mode->width, mode->height, bbcount, zbuf, zfmt);
-    if (sc->fullscreen) {                         /* borderless window covering the mode size at 0,0 */
+    int d9_windowed(void);
+    if (sc->fullscreen && !d9_windowed()) {       /* borderless window covering the mode size at 0,0 */
         SetWindowPos(s->hwnd, HWND_TOP, 0, 0, s->bbw, s->bbh, SWP_NOACTIVATE | SWP_FRAMECHANGED);
     }
     if (create_dev(R, id, sc, zbuf, rc->wait_vsync) != GE_OK) return GE_FAIL;

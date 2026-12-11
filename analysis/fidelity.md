@@ -99,6 +99,11 @@ The audit read every implemented ras slot that sets device state against its DX7
 - DX7's TextLock calls IDirectDrawSurface7::GetDC each time, and ddraw hands out a new DC that ReleaseDC destroys, so dreXmod's extra DeleteDC hits a dead handle. d3d9r kept one DC per surface for the surface's lifetime. After dreXmod's first DeleteDC (already in pr_renderer init, 0x1006e4eb), every later GetDC returned a destroyed DC, GDI+ drew nothing, and the texture stayed alpha 0, so alpha test discarded both quads.
 - Now TextLock creates a DC and TextUnlock deletes it (surface.c), as with DX7. Verified with D9R_SURFTRACE: before, all 1048576 texels had alpha 0 after each refresh; after, about 18500 don't. The same applies to dreXmod's other GetDC/DeleteDC users (hotkey letters 0x100523ca, hud_panel 0x10053d71 and others).
 
+## Test mode: windowed (D9R_WINDOWED=1, the default in tools/run-game.sh)
+- A screen-covering game window stops presenting when it loses focus, so ctl commands queued while the user worked in other windows were never read. With D9R_WINDOWED=1, the main window gets a caption, isn't topmost, and its client area is the mode size scaled to fit the work area (1675x942 for 1920x1080). The back buffer stays the mode size and Present scales it, so shots and click coordinates are unchanged. A window filter hides WM_ACTIVATEAPP/WM_ACTIVATE deactivation, WM_KILLFOCUS and minimizing from the game. The engine still sees a fullscreen screen.
+- A client area the full mode size doesn't fit with its frame. The window manager clamped it to 1914x1048, and loading a save then put the camera about 130 px off. With the fitted window the camera matches fullscreen runs.
+- Real mouse input on the window isn't scaled; this mode is for automated tests. `--fullscreen` restores the normal window.
+
 ## COM reachability
 - The EXE reaches DirectDraw through only one call: FlipToGDISurface, on the app-deactivate path at EXE 0x697682. In fullscreen it flips to GDI, otherwise it calls ShowWindow, then ShowCursor. It is implemented and returns DD_OK.
 - dreXmod imports only GetActiveRasterizer, GetScreen and GetSecondarySurface from the engine. It reaches COM through these, all of which are implemented:

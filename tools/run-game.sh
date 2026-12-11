@@ -2,7 +2,7 @@
 # Launch Empire Earth: AoC under Proton with the D3D9 test renderer and take screenshots.
 #
 #   tools/run-game.sh [-t SECONDS] [-e EVERY] [-o DIR] [-s backbuffer|desktop|both|none]
-#                     [-m MOVIE.bik] [--no-deploy] [--keep]
+#                     [-m MOVIE.bik] [--no-deploy] [--keep] [--fullscreen]
 #
 #   -t  run time before the game is closed (default 90; 0 = until you quit it)
 #   -e  seconds between screenshots (default 15)
@@ -12,6 +12,8 @@
 #   -m  play this movie over the first frames (D9R_TESTMOVIE), path inside the game folder or absolute
 #   --no-deploy  don't copy d3d9r/D3D9Renderer.dll into the game folder first
 #   --keep       keep the back-buffer BMPs next to the PNGs
+#   --fullscreen the game's own borderless full-screen window. By default it runs in a normal window
+#                (D9R_WINDOWED=1) that keeps running and taking commands while you use other windows.
 #
 # The renderer also reads commands from DIR/ctl.txt (D9R_CTL): send them with tools/game-ctl.sh DIR,
 # e.g. to click through the menus into a saved game.
@@ -29,7 +31,7 @@ PX="$PROTON_DIR"
 LIB="$STEAM_LIB"
 APPID=254760
 
-secs=90 every=15 out="" mode=both movie="" deploy=1 keep=0
+secs=90 every=15 out="" mode=both movie="" deploy=1 keep=0 windowed=1
 while [ $# -gt 0 ]; do
     case "$1" in
         -t) secs="$2"; shift 2 ;;
@@ -39,6 +41,7 @@ while [ $# -gt 0 ]; do
         -m) movie="$2"; shift 2 ;;
         --no-deploy) deploy=0; shift ;;
         --keep) keep=1; shift ;;
+        --fullscreen) windowed=0; shift ;;
         -h|--help) sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) echo "unknown option: $1 (see --help)" >&2; exit 2 ;;
     esac
@@ -80,6 +83,7 @@ fi
 
 rm -f "$out/ctl.txt"
 export D9R_CTL="Z:${out//\//\\}\\ctl.txt"
+[ "$windowed" = 1 ] && export D9R_WINDOWED=1
 
 crash="$G/rasterizer-stub/crash_log.txt"
 crash_lines=$( [ -f "$crash" ] && wc -l < "$crash" || echo 0 )
