@@ -316,7 +316,16 @@ void TC SLOT(ras, 62)(void *self, const uint8_t *vp, unsigned long id)   /* SetV
     if (x + w > (int)s->bbw) w = s->bbw - x;
     if (y + h > (int)s->bbh) h = s->bbh - y;
     if (w <= 0 || h <= 0) return;
-    D3DVIEWPORT9 v = { (DWORD)x, (DWORD)y, (DWORD)w, (DWORD)h, 0.0f, 1.0f };
+    /* DX7 0x1000c6a1 takes dvMinZ/dvMaxZ from GEViewport +0x280/+0x284. The world render sets 1..1 for the
+     * sky (EE-AOC 0x5131a4) and 0..0 for the overlays drawn after the terrain (selection rings, grid
+     * lines, area rings), so those always pass the depth test; 0..1 for everything else. */
+    float zn = *(const float *)(vp + 0x280), zf = *(const float *)(vp + 0x284);
+    if (!(zn >= 0.0f)) zn = 0.0f; else if (zn > 1.0f) zn = 1.0f;
+    if (!(zf >= 0.0f)) zf = 0.0f; else if (zf > 1.0f) zf = 1.0f;
+    if (zf < zn) zf = zn;
+    static float lzn = -1, lzf = -1; static int nlog;
+    if ((zn != lzn || zf != lzf) && nlog < 8) { nlog++; d9log("SetViewport: z range %.2f..%.2f", zn, zf); lzn = zn; lzf = zf; }
+    D3DVIEWPORT9 v = { (DWORD)x, (DWORD)y, (DWORD)w, (DWORD)h, zn, zf };
     IDirect3DDevice9_SetViewport(s->dev, &v);
 }
 

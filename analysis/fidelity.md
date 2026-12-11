@@ -26,8 +26,13 @@ The audit read every implemented ras slot that sets device state against its DX7
 - Values the engine actually passes, from the logs:
   - alpha ref 0, 0.9, 0.5 and 0.03;
   - alpha test 1 with compare 6 (SetAlphaTestingCompareState is only ever called with 6);
-  - viewport z range always 0..1.
 
+- SetViewport (0x1000c6a1): DX7 takes dvMinZ/dvMaxZ from GEViewport +0x280/+0x284; ours hard-coded 0..1 (an earlier
+  note here said the engine only passes 0..1, which was wrong). The world render (EE-AOC 0x5131a4) sets 1..1 for
+  the sky and 0..0 for everything drawn after the terrain: selection rings (the loop over 0x8e9434), DrawGridLines
+  (segments at 0x9290a0) and Draw3DLine (the area-effect rings at 0x929050, built by 0x50bba4: a 50-segment circle
+  for a selected unit of class 0x2f0). With 0..1 those were depth-tested against the terrain and came out in
+  fragments (reported: broken green and orange rings). Fixed.
 - MAXANISOTROPY: DX7 SetTexture (0x1000bf2d) sets min filter 3 (anisotropic) for the engine's filter mode 2 but never
   sets MAXANISOTROPY (stage state 21; the only stage states DX7 sets are 1-6, 11-13 and 16-19), so it stays 1.
   Ours no longer raises it to 8.
@@ -101,7 +106,7 @@ These are figures from log.txt "perf:" lines at 144 Hz vsync.
   - Before this, cpu_blit returned GE_FAIL for them, which left the cursor frozen during loads.
 - Checked by screenshot: selection ring and health bar, buildings with child parts, water, minimap camera box following the camera.
 - Building placement (re-work/shots/place-1, citizen selected with the idle-citizen button at 1740,1050, house from the build panel): on free ground the ghost is the house drawn translucent in its own colours with a green footprint; where placement is blocked it is tinted red with a red footprint. Matches the game's rules; no tint or alpha problem.
-- Area-effect rings: not reached. Draw3DLine, DrawGridLines and Draw(GEPoint*) weren't called in the match or the Scenario Editor (the placement footprint is not one of them). No grid option exists in the game's strings, so DrawGridLines may be debug-only. DrawTerrainHighlight: see above.
+- Area-effect rings: DrawGridLines was reached in the user's own play sessions. Draw3DLine and Draw(GEPoint*) haven't been seen in my test runs: the area ring (0x50bba4) needs a selected unit of class 0x2f0. All three draw inside the world render's 0..0 depth window (see SetViewport above). DrawTerrainHighlight: see above.
 - LODs: DX7 DrawModelHierarchy (0x1000432e, decompiled with REA) picks a level only for the root model: f = 800 / viewport width × pixel size / lod_scale, capped at 1; lod = round((1 − f) × count), clamped to the last. model.c does the same. The models in this save have one LOD each, so "0 at lod>0" is the DX7 result too.
 
 **Read-backs:** the log reports which surface.c line pulls a GPU copy back to the CPU ("read-back of GPU copy ... via N"), and plain CPU copies per call site and source size ("cpu_blit (surface.c:N ...)").
