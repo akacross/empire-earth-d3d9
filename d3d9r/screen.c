@@ -165,9 +165,39 @@ int d9_windowed(void)
     return on;
 }
 static WNDPROC g_game_proc;
+/* After the window manager has placed and decorated the window, make sure the client area ends above the
+ * taskbar: the WM's title bar can be taller than the frame Wine assumed, or the WM may move the window. Checked
+ * a few times on a timer; the window is shrunk (aspect kept) and its top left where the WM put it. */
+#define D9_FIT_TIMER 0xD9F1
+static int g_want_cx, g_want_cy;              /* the test window's outer size */
+static void d9_fit_check(HWND h)
+{
+    static int ticks;
+    RECT wa, cr; POINT o = {0, 0};
+    if (++ticks > 6 || !SystemParametersInfoA(SPI_GETWORKAREA, 0, &wa, 0) || !GetClientRect(h, &cr) || !ClientToScreen(h, &o) || cr.bottom <= 0) {
+        KillTimer(h, D9_FIT_TIMER); return;
+    }
+    LONG over = o.y + cr.bottom - wa.bottom;
+    if (over <= 0) return;
+    LONG ch = cr.bottom - over, cw = (LONG)((double)cr.right * ch / cr.bottom + 0.5);
+    if (ch < 120) { KillTimer(h, D9_FIT_TIMER); return; }
+    RECT wr; GetWindowRect(h, &wr);
+    g_want_cx = (wr.right - wr.left) - (cr.right - cw); g_want_cy = (wr.bottom - wr.top) - over;
+    SetWindowPos(h, NULL, 0, 0, g_want_cx, g_want_cy, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+    d9log("D9R_WINDOWED: client at %ld,%ld %ldx%ld reached %ld px past the work area (bottom %ld): now %ldx%ld", o.x, o.y, cr.right, cr.bottom, over, wa.bottom, cw, ch);
+}
 static LRESULT CALLBACK keep_active_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
 {
     switch (m) {
+    case WM_TIMER: if (wp == D9_FIT_TIMER) { d9_fit_check(h); return 0; } break;
+    /* the game's window procedure holds its window at the mode size (minimum and maximum track size, and every
+     * size change reset to it); a window manager then clips that to the screen, under the taskbar */
+    case WM_GETMINMAXINFO: return DefWindowProcA(h, m, wp, lp);
+    case WM_WINDOWPOSCHANGING: {
+        LRESULT r = CallWindowProcA(g_game_proc, h, m, wp, lp);
+        WINDOWPOS *p = (WINDOWPOS *)lp;
+        if (!(p->flags & SWP_NOSIZE) && g_want_cx > 0) { p->cx = g_want_cx; p->cy = g_want_cy; }
+        return r; }
     case WM_ACTIVATEAPP: if (!wp) wp = TRUE; break;
     case WM_ACTIVATE: if (LOWORD(wp) == WA_INACTIVE) wp = WA_ACTIVE; break;
     case WM_NCACTIVATE: if (!wp) return DefWindowProcA(h, m, wp, lp);   /* caption drawn inactive, game not told */
@@ -189,6 +219,15 @@ static void d9_test_window_rect(unsigned long w, unsigned long h, int *x, int *y
 {
     RECT wa = {0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)};
     SystemParametersInfoA(SPI_GETWORKAREA, 0, &wa, 0);
+    LONG sw = GetSystemMetrics(SM_CXSCREEN), sh = GetSystemMetrics(SM_CYSCREEN);
+    /* Wine may not know the desktop's panels (Wayland, some window managers) and reports the whole screen as
+     * the work area: then leave room for a bottom taskbar (D9R_TASKBAR=pixels, default 48) */
+    if (wa.left == 0 && wa.top == 0 && wa.right == sw && wa.bottom == sh) {
+        char v[16] = ""; int tb = 48;
+        if (GetEnvironmentVariableA("D9R_TASKBAR", v, sizeof v)) tb = atoi(v);
+        if (tb > 0 && tb < sh / 2) wa.bottom -= tb;
+    }
+    d9log("D9R_WINDOWED: screen %ldx%ld, work area %ld,%ld-%ld,%ld", sw, sh, wa.left, wa.top, wa.right, wa.bottom);
     LONG aw = wa.right - wa.left, ah = wa.bottom - wa.top;
     RECT fr = {0, 0, 100, 100};
     AdjustWindowRect(&fr, D9_TEST_WS, FALSE);
@@ -203,12 +242,14 @@ static void d9_test_window_rect(unsigned long w, unsigned long h, int *x, int *y
     RECT r = {0, 0, (LONG)(w * k + 0.5f), (LONG)(h * k + 0.5f)};
     AdjustWindowRect(&r, D9_TEST_WS, FALSE);
     *ww = r.right - r.left; *hh = r.bottom - r.top;
+    g_want_cx = *ww; g_want_cy = *hh;
     *x = wa.left + (*ww < aw ? (aw - *ww) / 2 : 0);
     *y = wa.top + (*hh < ah ? (ah - *hh) / 2 : 0);
 }
 static void d9_keep_active(HWND hwnd, unsigned long w, unsigned long h)
 {
     g_game_proc = (WNDPROC)SetWindowLongPtrA(hwnd, GWLP_WNDPROC, (LONG_PTR)keep_active_proc);
+    SetTimer(hwnd, D9_FIT_TIMER, 500, NULL);
     RECT cr; GetClientRect(hwnd, &cr);
     d9log("D9R_WINDOWED: window %p is captioned, client %ldx%ld (game %lux%lu%s), focus loss hidden from the game",
           (void *)hwnd, cr.right, cr.bottom, w, h, (unsigned long)cr.right == w && (unsigned long)cr.bottom == h ? ", 1:1" : ", scaled on present");
