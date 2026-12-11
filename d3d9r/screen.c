@@ -1,6 +1,7 @@
 /* Screens (one per D3D9 adapter): video modes, the game window, the surface factory. */
 #include "d9r.h"
 #include <stdlib.h>
+#include <string.h>
 
 #define SC ((Screen *)self)
 
@@ -13,6 +14,42 @@ static int mode_cmp(const void *a, const void *b)
     if (x->width != y->width) return (int)x->width - (int)y->width;
     if (x->height != y->height) return (int)x->height - (int)y->height;
     return (int)x->refresh - (int)y->refresh;
+}
+
+/* What implements the d3d9.dll in use, from that module itself: "DXVK", "WineD3D", another product's name, or NULL
+ * for Microsoft's own. Shown after the adapter's name in the game's Video Card list (asked for by the user). */
+static const char *d3d9_impl(void)
+{
+    static char impl[48];
+    static int done;
+    if (done) return impl[0] ? impl : NULL;
+    done = 1;
+    HMODULE h = GetModuleHandleA("d3d9.dll");
+    if (!h) return NULL;
+    if (!memcmp((const char *)h + 0x40, "Wine builtin DLL", 16)) { strcpy(impl, "WineD3D"); return impl; }
+    /* ProductName from the version resource: a String entry is wLength, wValueLength, wType, key, padding to
+     * 4 bytes, value */
+    HRSRC rs = FindResourceA(h, MAKEINTRESOURCEA(1), (LPCSTR)RT_VERSION);
+    HGLOBAL g = rs ? LoadResource(h, rs) : NULL;
+    const uint8_t *v = g ? LockResource(g) : NULL;
+    DWORD n = rs ? SizeofResource(h, rs) : 0;
+    static const WCHAR key[] = L"ProductName";
+    for (DWORD i = 0; v && i + sizeof key + 4 <= n; i += 2) {
+        if (memcmp(v + i, key, sizeof key)) continue;
+        DWORD j = (i + sizeof key + 3) & ~3u, k = 0;
+        while (j + 1 < n && k < sizeof impl - 1) {
+            WCHAR c = *(const WCHAR *)(v + j);
+            if (!c) break;
+            impl[k++] = c < 0x80 ? (char)c : '?';
+            j += 2;
+        }
+        impl[k] = 0;
+        break;
+    }
+    if (!strcmp(impl, "Wine")) strcpy(impl, "WineD3D");
+    if (strstr(impl, "Microsoft")) impl[0] = 0;
+    d9log("d3d9.dll: %s", impl[0] ? impl : "Microsoft's own (or unknown)");
+    return impl[0] ? impl : NULL;
 }
 
 Screen *screen_new(Ras *r, UINT adapter)
@@ -28,6 +65,8 @@ Screen *screen_new(Ras *r, UINT adapter)
     char name[256] = "Direct3D 9 display";
     if (SUCCEEDED(IDirect3D9_GetAdapterIdentifier(r->d3d, adapter, 0, &id)))
         lstrcpynA(name, id.Description, sizeof name);
+    const char *impl = d3d9_impl();
+    if (impl && strlen(name) + strlen(impl) + 4 < sizeof name) { strcat(name, " ("); strcat(name, impl); strcat(name, ")"); }
     E.UString_ctor(s->name, name);
     MONITORINFO mi = {sizeof mi};
     if (GetMonitorInfoA(s->mon, &mi))

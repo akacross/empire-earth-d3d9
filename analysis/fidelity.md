@@ -81,6 +81,7 @@ The audit read every implemented ras slot that sets device state against its DX7
 
 ## Intentional deviations
 - The intro's 640x480 rectangle (0,0-640,480, the whole screen in the mode the game was made for) is scaled to fit the screen, aspect kept, centred with black bars (1920x1080: 240,0-1680,1080). DX7 draws it at its own size in the top-left. Asked for by the user; other movie rectangles and the full-screen form are as DX7.
+- The screen name (the game's Video Card list) gets the d3d9.dll implementation appended, e.g. "NVIDIA GeForce RTX 3070 (DXVK)". It is read from that module: "WineD3D" for a Wine builtin, else its version resource ProductName ("DXVK"), nothing for Microsoft's. Asked for by the user. DX7 shows the DirectDraw device description only.
 - ZENABLE is only set when a z-buffer exists.
 - Apart from the two DX7 early-outs above, the setters always mirror state to the device, with no cache early-outs.
 - The text path unlocks TextLock only when it locked it itself.
