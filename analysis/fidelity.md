@@ -87,6 +87,12 @@ The audit read every implemented ras slot that sets device state against its DX7
 - The D3D9 back buffer is always X8R8G8B8.
 - Slot 1 ActivateRenderingSurface (0x100098e3) is ported faithfully: a windowed device, back buffer w×h, no z-buffer, one surface used as both front and back.
 
+## A/B against the real DX7 (D9R_DX7=1)
+- With `D9R_DX7=1` in the environment, D3D9Renderer.dll hands the engine the real DX7 renderer (rasterizer-stub/DX7HRTnLDisplay.dll, loaded unmodified) under its own plug-in name (d3d9r/dx7pass.c). The registry's choice stays on this plug-in, so the same save can be shot under both renderers.
+- The ctl hook keeps working: DX7's ShowScene (rasterizer slot 66) runs it, "shot" reads DX7's render target (GetRenderTarget, then Lock), and DX7Surface::CopyTo (surface slot 4) reports the cursor's save-under for "move"/"click". Verified 2026-12-10 (re-work/shots/dx7-1): the 1920x1080 32-bit render target was saved, the cursor reached each target within 2 px, and tools/load-save.sh loaded the save by name.
+- Pitfall, now fixed: the game saves the active rasterizer's name (GERasterizer +0x54) as "Rasterizer Name" (EXE 0x5328dd loads it into settings +0x4a0; 0x535943 writes it back). The first D9R_DX7 run left DX7's "Direct3D Hardware TnL" there, so later plain starts picked the logging stub, i.e. DX7. dx7pass.c now gives DX7's object this plug-in's name (UString::operator= on +0x54).
+- First comparison (autosave 22h.35m.20s, 3 s after load): DX7 draws the score panel above the minimap (one translucent bar per player, with name, score and epoch). No D3D9 shot of this save has it. Open: compare with a D3D9 run of the same save once the renderer setting is back on "Direct3D 9 (test)".
+
 ## COM reachability
 - The EXE reaches DirectDraw through only one call: FlipToGDISurface, on the app-deactivate path at EXE 0x697682. In fullscreen it flips to GDI, otherwise it calls ShowWindow, then ShowCursor. It is implemented and returns DD_OK.
 - dreXmod imports only GetActiveRasterizer, GetScreen and GetSecondarySurface from the engine. It reaches COM through these, all of which are implemented:

@@ -227,6 +227,7 @@ long surf_fill_packed(Surf *s, const RECT *r, uint32_t px);   /* before a device
 /* ---------------------------------------------------------------- engine functions */
 typedef struct EngineFns {
     void  (TC *UString_ctor)(void *self, const char *s);
+    void *(TC *UString_assign)(void *self, const char *s);
     void *(TC *Ras_ctor)(void *self, const void *name);
     long  (TC *Ras_AddValidScreen)(void *self, void *screen);
     long  (TC *Ras_Deactivate)(void *self);

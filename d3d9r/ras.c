@@ -505,7 +505,8 @@ void input_set_pos(LONG x, LONG y);
 int input_busy(void);
 extern volatile LONG g_cursor_x, g_cursor_y;
 extern volatile DWORD g_cursor_frame;
-static void ctl_hook(DevState *s)
+void (*g_ctl_shot)(const char *path);           /* set by dx7pass.c: shots from DX7's render target */
+void ctl_hook(DevState *s)
 {
     static int state; static char path[MAX_PATH]; static char q[8192]; static size_t qlen, qpos;
     static DWORD resume, last_poll;
@@ -582,7 +583,8 @@ static void ctl_hook(DevState *s)
             snprintf(follow, sizeof follow, "move %d %d\n__down 0\nmove %d %d\n__up 0\n", a, b, c, d);
         }
         else if (!strcmp(cmd, "shot") && sscanf(line, "%15s %259[^\n]", cmd, arg) == 2) {
-            if (s->dev && s->back && s->back->d3dsurf) write_shot(s, arg);
+            if (g_ctl_shot) g_ctl_shot(arg);
+            else if (s->dev && s->back && s->back->d3dsurf) write_shot(s, arg);
             continue;
         }
         else { d9log("ctl: unknown command"); continue; }

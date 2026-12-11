@@ -3,7 +3,7 @@
 #include <stdio.h>
 #include <stdarg.h>
 
-#define RENDERER_NAME "Direct3D 9 (test)"
+#define RENDERER_NAME "Direct3D 9 (test)"   /* also given to DX7's rasterizer under D9R_DX7 (dx7pass.c) */
 
 Ras g_ras;
 EngineFns E;
@@ -97,6 +97,7 @@ static int bind_engine(void)
     int ok = 1;
 #define B(field, sym) ok &= bindsym((void **)&E.field, m, sym)
     B(UString_ctor, "??0UString@@QAE@PBD@Z");
+    B(UString_assign, "??4UString@@QAEAAV0@PBD@Z");
     B(Ras_ctor, "??0GERasterizer@@IAE@ABVUString@@@Z");
     B(Ras_AddValidScreen, "?AddValidScreen@GERasterizer@@UAEJPAVGEScreen@@@Z");
     B(Ras_Deactivate, "?Deactivate@GERasterizer@@UAEJXZ");
@@ -180,11 +181,19 @@ int d9_init(void)
 /* ---------------------------------------------------------------- plug-in exports */
 __declspec(dllexport) void *PIMGetName(void)  { d9_init(); return g_name; }
 __declspec(dllexport) unsigned long PIMGetType(void) { return 0x72617374; /* 'rast' */ }
-__declspec(dllexport) void *RPIMGetRasterizer(void) { return d9_init() ? &g_ras : NULL; }
+int dx7pass_on(void);
+void *dx7pass_rasterizer(const char *name);
+unsigned char dx7pass_is_valid(void);
+__declspec(dllexport) void *RPIMGetRasterizer(void)
+{
+    if (!d9_init()) return NULL;
+    return dx7pass_on() ? dx7pass_rasterizer(RENDERER_NAME) : &g_ras;    /* D9R_DX7=1: the real DX7 renderer (dx7pass.c) */
+}
 
 __declspec(dllexport) unsigned char PIMIsValid(void)
 {
     if (!d9_init()) return 0;
+    if (dx7pass_on()) return dx7pass_is_valid();
     unsigned char ok = 0;
     if (E.Ras_Activate(&g_ras) == 0 && E.Ras_GetScreenCount(&g_ras) > 0) ok = 1;
     ((long (TC *)(void *))ras_vtbl[12])(&g_ras);   /* Deactivate */
