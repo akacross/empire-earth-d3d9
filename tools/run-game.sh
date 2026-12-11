@@ -59,6 +59,10 @@ out="$(cd "$out" && pwd)"
 
 if [ "$deploy" = 1 ]; then
     cp "$ROOT/d3d9r/D3D9Renderer.dll" "$G/"
+    mkdir -p "$G/d3d9-renderer"
+    for s in SDL3 SDL2; do                        # the SDL input backends load these (tools/get-sdl.sh)
+        if [ -f "$ROOT/third_party/sdl/$s/bin/$s.dll" ]; then cp "$ROOT/third_party/sdl/$s/bin/$s.dll" "$G/d3d9-renderer/"; fi
+    done
     echo "deployed d3d9r/D3D9Renderer.dll ($(git -C "$ROOT" log -1 --format=%h 2>/dev/null || echo '?'))"
 fi
 

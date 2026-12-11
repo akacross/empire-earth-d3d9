@@ -257,6 +257,8 @@ long TC SLOT(ras, 0)(void *self, unsigned long id, void *texmgr, GEWindow *win, 
         SetWindowPos(s->hwnd, HWND_TOP, 0, 0, s->bbw, s->bbh, SWP_NOACTIVATE | SWP_FRAMECHANGED);
     }
     if (create_dev(R, id, sc, zbuf, rc->wait_vsync) != GE_OK) return GE_FAIL;
+    void sdlin_set_game_size(unsigned w, unsigned h);
+    sdlin_set_game_size(s->bbw, s->bbh);
 
     Surf *front = surf_new(sc, &(GESurfDesc){0}, SK_FRONT);
     GESurfDesc bd = mkdesc(sc->fullscreen && bbcount ? 7 : 1, 1, s->bbw, s->bbh, 32);

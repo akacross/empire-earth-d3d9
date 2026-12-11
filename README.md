@@ -33,6 +33,19 @@ Two differences from DX7 are deliberate:
 To go back, choose **Direct3D Hardware TnL** in the same list. To uninstall, delete `D3D9Renderer.dll` and the
 `d3d9-renderer` folder (its log) from the game folder.
 
+## Mouse and keyboard (SDL)
+
+The renderer can replace the game's DirectInput mouse and keyboard with SDL3, falling back to SDL2, then to
+DirectInput. To use it, put `SDL3.dll` (or `SDL2.dll`) from the official 32-bit (x86) Windows release in the
+game's `d3d9-renderer` folder. `tools/get-sdl.sh` downloads the pinned, checksum-verified builds into
+`third_party/sdl/`. Without either DLL the game keeps DirectInput.
+
+- The game's cursor follows the system pointer at its normal speed. In fullscreen the pointer is kept inside
+  the game window while it has focus.
+- `D9R_INPUT=sdl3`, `sdl2` or `dinput` forces one (for Steam: `D9R_INPUT=dinput %command%` in the launch
+  options).
+- SDL is distributed under the zlib license; it isn't included in this repository.
+
 ## Build
 
 You need `i686-w64-mingw32-gcc` (MinGW-w64, 32-bit) and Python 3.

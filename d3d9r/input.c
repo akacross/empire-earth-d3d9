@@ -135,6 +135,11 @@ static long __stdcall h_data(void *dev, DWORD cbobj, void *rgdod, DWORD *inout, 
     #define PUSH(ofs, val) do { if (n < room) { DWORD *e = (DWORD *)((uint8_t *)rgdod + n * cbobj); \
         memset(e, 0, cbobj); e[0] = (ofs); e[1] = (DWORD)(val); e[2] = GetTickCount(); e[3] = ++seq; n++; } } while (0)
     if (t == DIDEVTYPE_MOUSE_) {
+        /* pending synthetic movement shows in the buffer too, as with DirectInput: ISMouse::Refresh reads
+         * GetDeviceState only when the buffer gave it at least one event (the stand-in in sdlin.c has no
+         * real movement to fill it with) */
+        if (p_dx && n < room) PUSH(DIMOFS_X_, p_dx > 8 ? 8 : p_dx < -8 ? -8 : p_dx);
+        if (p_dy && n < room) PUSH(DIMOFS_Y_, p_dy > 8 ? 8 : p_dy < -8 ? -8 : p_dy);
         for (int i = 0; i < 3; i++)
             if (btn[i] != btn_sent_data[i] && n < room) { btn_sent_data[i] = btn[i]; PUSH(DIMOFS_BUTTON0_ + i, btn[i] ? 0x80 : 0); }
     } else if (t == DIDEVTYPE_KEYBOARD_) {
@@ -158,6 +163,14 @@ int input_hook_install(void)
     static int done;
     if (done) return done > 0;
     done = -1;
+    void **sdlin_device_vtable(void);
+    void **svt = sdlin_device_vtable();
+    if (svt) {                                    /* SDL input (sdlin.c): wrap the stand-in device's methods instead */
+        o_caps = (GetCaps_t)svt[3]; o_state = (GetState_t)svt[9]; o_data = (GetData_t)svt[10];
+        svt[9] = (void *)h_state; svt[10] = (void *)h_data;
+        d9log("input hook: SDL input device methods wrapped");
+        goto cursor;
+    }
     HMODULE m = LoadLibraryA("dinput.dll");
     typedef long (__stdcall *Create_t)(HINSTANCE, DWORD, void **, void *);
     Create_t create = m ? (Create_t)GetProcAddress(m, "DirectInputCreateA") : NULL;
@@ -176,6 +189,7 @@ int input_hook_install(void)
     vt[10] = (void *)h_data;
     VirtualProtect(vt, 16 * sizeof(void *), old, &old);
     d9log("input hook: device vtable %p patched", (void *)vt);
+cursor:
     {
         HMODULE mods[] = {GetModuleHandleA(NULL), GetModuleHandleA("Low-Level Engine.dll"), GetModuleHandleA("dreXmod.dll")};
         for (int i = 0; i < 3; i++) if (mods[i]) patch_iat(mods[i], "user32.dll", "GetCursorPos", (void *)h_gcp, (void **)&o_gcp);

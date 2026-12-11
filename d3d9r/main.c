@@ -184,9 +184,11 @@ __declspec(dllexport) unsigned long PIMGetType(void) { return 0x72617374; /* 'ra
 int dx7pass_on(void);
 void *dx7pass_rasterizer(const char *name);
 unsigned char dx7pass_is_valid(void);
+void sdlin_install(void);
 __declspec(dllexport) void *RPIMGetRasterizer(void)
 {
     if (!d9_init()) return NULL;
+    sdlin_install();                       /* keyboard and mouse through SDL (sdlin.c), before the engine creates its devices */
     return dx7pass_on() ? dx7pass_rasterizer(RENDERER_NAME) : &g_ras;    /* D9R_DX7=1: the real DX7 renderer (dx7pass.c) */
 }
 

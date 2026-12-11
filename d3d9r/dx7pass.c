@@ -28,6 +28,7 @@ static void *g_rast;
 static void *orig_showscene, *orig_copyto, *orig_capture, *orig_setmode, *orig_createwindow, *orig_activate;
 int d9_windowed(void);
 void d9_make_test_window(HWND hwnd, unsigned long w, unsigned long h);
+void sdlin_set_game_size(unsigned w, unsigned h);
 static DevState g_fake;                          /* only .hwnd is used by the ctl hook here */
 
 int dx7pass_on(void)
@@ -168,6 +169,7 @@ static long TC dx7_activate(void *self, unsigned long id, void *texmgr, GEWindow
     if (sc && win) {
         const GEVideoMode *m = *(GEVideoMode **)(sc + 0x10) + *(uint32_t *)(sc + 0x38);
         win->width = m->width; win->height = m->height;
+        sdlin_set_game_size(m->width, m->height);
         d9log("D9R_DX7: ActivateScreen id %lu windowed, back buffer %ux%u", id, m->width, m->height);
     }
     return ((long (TC *)(void *, unsigned long, void *, GEWindow *, unsigned long, unsigned char, unsigned long))
