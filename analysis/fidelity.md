@@ -70,7 +70,8 @@ The audit read every implemented ras slot that sets device state against its DX7
     a mode change to 1024x768. dreXmod's SkipIntroMovie skips all of it.
   - DX7 RenderFrame copies the frame into that rectangle (byte 0x5d set by the rectangle constructor), or onto the
     whole screen for the full-screen form, through CopyTo (a DirectDraw stretch Blt). So on a 1920x1080
-    screen the intro sits in the top-left 640x480, as ours does, unless dreXmod changes the rectangle
+    screen the intro sits in the top-left 640x480 (ours did too until the user asked for it scaled: see
+    Intentional deviations), unless dreXmod changes the rectangle
     (checked with SkipIntroMovie=0: dreXmod leaves it; all three movies play in the 640x480 rectangle, rest of the screen black, re-work/shots/intro-1).
   - GetIsReady returns byte 0x5b (set after the first frame is copied), GetIsPlaying 0x58, GetJustStarted 0x5c;
     0x5a means finished (last frame, non-looping) and feeds ShouldStop. Ours matches.
@@ -79,6 +80,7 @@ The audit read every implemented ras slot that sets device state against its DX7
     MadDocSoftware.bik play to the end, no exceptions.
 
 ## Intentional deviations
+- The intro's 640x480 rectangle (0,0-640,480, the whole screen in the mode the game was made for) is scaled to fit the screen, aspect kept, centred with black bars (1920x1080: 240,0-1680,1080). DX7 draws it at its own size in the top-left. Asked for by the user; other movie rectangles and the full-screen form are as DX7.
 - ZENABLE is only set when a z-buffer exists.
 - Apart from the two DX7 early-outs above, the setters always mirror state to the device, with no cache early-outs.
 - The text path unlocks TextLock only when it locked it itself.

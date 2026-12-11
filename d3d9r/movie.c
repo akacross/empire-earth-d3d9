@@ -84,6 +84,7 @@ typedef struct Movie {
 } Movie;
 
 long ras_blit_to_back(Surf *src, const RECT *sr, Surf *dst, const RECT *dr, int use_ck, int linear);
+long ras_fill_back(Surf *dst, const RECT *r, uint32_t argb);
 
 static DWORD WINAPI play_bink(void *arg)
 {
@@ -226,6 +227,21 @@ long TC SLOT(mov, 6)(void *self)                           /* RenderFrame */
         dr = (RECT){lroundf(M->rect.left), lroundf(M->rect.top), lroundf(M->rect.right), lroundf(M->rect.bottom)};
     else
         dr = (RECT){0, 0, (LONG)s->bbw, (LONG)s->bbh};
+    /* Deliberate deviation from DX7 (asked for by the user): the intro (EE-AOC 0x5439b5) plays in the
+     * rectangle 0,0-640,480, which filled the screen in the 640x480 mode the game was made for. DX7 copies
+     * the frame into that rectangle as it is, so on a larger screen the intro sits small in the top-left.
+     * Here that rectangle is scaled to fit the screen instead, aspect kept, centred, black bars. */
+    if (M->has_rect && dr.left == 0 && dr.top == 0 && dr.right == 640 && dr.bottom == 480 &&
+        (s->bbw > 640 || s->bbh > 480)) {
+        float k = fminf((float)s->bbw / 640.0f, (float)s->bbh / 480.0f);
+        LONG w = lroundf(640.0f * k), h = lroundf(480.0f * k);
+        LONG x = ((LONG)s->bbw - w) / 2, y = ((LONG)s->bbh - h) / 2;
+        RECT bars[4] = {{0, 0, x, (LONG)s->bbh}, {x + w, 0, (LONG)s->bbw, (LONG)s->bbh},
+                        {x, 0, x + w, y}, {x, y + h, x + w, (LONG)s->bbh}};
+        for (int i = 0; i < 4; i++)
+            if (bars[i].right > bars[i].left && bars[i].bottom > bars[i].top) ras_fill_back(s->back, &bars[i], 0xff000000);
+        dr = (RECT){x, y, x + w, y + h};
+    }
     rv = ras_blit_to_back(M->surf, &sr, s->back, &dr, 0, 1);
     static int n;
     if (n++ < 3) d9log("movie: frame drawn %ldx%ld -> %ld,%ld-%ld,%ld (%ld)", sr.right, sr.bottom, dr.left, dr.top, dr.right, dr.bottom, rv);
