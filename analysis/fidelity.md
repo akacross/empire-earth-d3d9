@@ -33,6 +33,12 @@ The audit read every implemented ras slot that sets device state against its DX7
   Ours no longer raises it to 8.
 - Clear / ClearZBuffer (0x1000a764 / 0x1000a8ce): the rectangle, floored, always goes to the device as one rect; an
   empty one clears nothing. Ours now does the same (logged once if it happens) instead of clearing everything.
+- SetAntiAliasing (0x1000b50a): DX7 sets render state 2 to SORTINDEPENDENT for 1, NONE otherwise. The game only
+  ever calls it with 0 (logged), so not mapping it is the same.
+- DrawTerrainHighlight (0x1000665d): reached in the Scenario Editor (terrain and elevation brushes: 2x2 tiles,
+  colour 80ffffff). Compared line by line: SetTexture(NULL), world identity, the y/z-swap view, the alt
+  projection, the visibility checks, vertex order k, k+1, k+101 / k+1, k+102, k+101 and the colour packing all
+  match; DX7 changes no render states there either (re-work/shots/editor-1).
 - BeginScene (DX7 0x1000a6bb): sets the render target and calls the device's BeginScene, no clear. Ours no longer
   clears each frame (a leftover from the 2D-only build). Clear counts in a match (03h.18m.35s save): the
   engine calls ClearZBuffer twice a frame and Clear never; past the map edge it paints black itself, nothing
@@ -53,7 +59,6 @@ The audit read every implemented ras slot that sets device state against its DX7
     MadDocSoftware.bik play to the end, no exceptions.
 
 ## Intentional deviations
-- Render state 2 (antialiasing) is not mapped, because D3D9 has no equivalent.
 - ZENABLE is only set when a z-buffer exists.
 - Apart from the two DX7 early-outs above, the setters always mirror state to the device, with no cache early-outs.
 - The text path unlocks TextLock only when it locked it itself.
@@ -96,7 +101,7 @@ These are figures from log.txt "perf:" lines at 144 Hz vsync.
   - Before this, cpu_blit returned GE_FAIL for them, which left the cursor frozen during loads.
 - Checked by screenshot: selection ring and health bar, buildings with child parts, water, minimap camera box following the camera.
 - Building placement (re-work/shots/place-1, citizen selected with the idle-citizen button at 1740,1050, house from the build panel): on free ground the ghost is the house drawn translucent in its own colours with a green footprint; where placement is blocked it is tinted red with a red footprint. Matches the game's rules; no tint or alpha problem.
-- Area-effect rings: not reached. None of Draw3DLine, DrawGridLines, DrawTerrainHighlight or Draw(GEPoint*) was called in this save (the placement footprint is not one of them).
+- Area-effect rings: not reached. Draw3DLine, DrawGridLines and Draw(GEPoint*) weren't called in the match or the Scenario Editor (the placement footprint is not one of them). No grid option exists in the game's strings, so DrawGridLines may be debug-only. DrawTerrainHighlight: see above.
 - LODs: DX7 DrawModelHierarchy (0x1000432e, decompiled with REA) picks a level only for the root model: f = 800 / viewport width × pixel size / lod_scale, capped at 1; lod = round((1 − f) × count), clamped to the last. model.c does the same. The models in this save have one LOD each, so "0 at lod>0" is the DX7 result too.
 
 **Read-backs:** the log reports which surface.c line pulls a GPU copy back to the CPU ("read-back of GPU copy ... via N"), and plain CPU copies per call site and source size ("cpu_blit (surface.c:N ...)").

@@ -760,7 +760,12 @@ void TC SLOT(ras, 38)(void *self, unsigned long v, unsigned long id)
 /* DX7 0x1000b367: value * 255, truncated (__ftol), not rounded: the engine passes 0.9, 0.5, 0.03 */
 void TC SLOT(ras, 39)(void *self, float v, unsigned long id)
 { E.Ras_SetAlphaTestingRefValue(self, v, id); d7_rs(dst(R, id), 24, (DWORD)(long)(v * 255.0f)); }
-void TC SLOT(ras, 42)(void *self, unsigned long v, unsigned long id) { E.Ras_SetAntiAliasing(self, v, id); }
+void TC SLOT(ras, 42)(void *self, unsigned long v, unsigned long id)        /* SetAntiAliasing */
+{
+    static unsigned long last = ~0ul;
+    if (v != last) { d9log("SetAntiAliasing(%lu, id %lu): DX7 sets ANTIALIAS %s; not mapped", v, id, v == 1 ? "SORTINDEPENDENT" : "NONE"); last = v; }
+    E.Ras_SetAntiAliasing(self, v, id);
+}
 void TC SLOT(ras, 43)(void *self, unsigned long src, unsigned long dstf, unsigned long id)
 {
     E.Ras_SetBlending(self, src, dstf, id);
