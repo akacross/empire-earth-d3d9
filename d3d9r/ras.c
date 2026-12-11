@@ -376,10 +376,14 @@ long TC SLOT(ras, 6)(void *self, const GEColor *c, const GERect *rect, unsigned 
     if (!s->dev) return GE_LOST;
     D3DRECT r = d3drect(rect);
     D3DCOLOR col = D3DCOLOR_COLORVALUE(c->r, c->g, c->b, 1.0f);
-    int all = r.x2 <= r.x1 || r.y2 <= r.y1;
+    if (r.x2 <= r.x1 || r.y2 <= r.y1) {          /* DX7 passes the rectangle as is: an empty one clears nothing */
+        static int n;
+        if (!n++) d9log("Clear with an empty rectangle %ld,%ld-%ld,%ld: nothing cleared, as DX7", r.x1, r.y1, r.x2, r.y2);
+        return GE_OK;
+    }
     LONGLONG t0 = prof_now();
-    IDirect3DDevice9_Clear(s->dev, all ? 0 : 1, all ? NULL : &r, D3DCLEAR_TARGET, col, 1.0f, 0);
-    prof_add(P_CLEAR, t0, all ? s->bbw * s->bbh : (uint32_t)((r.x2 - r.x1) * (r.y2 - r.y1)));
+    IDirect3DDevice9_Clear(s->dev, 1, &r, D3DCLEAR_TARGET, col, 1.0f, 0);
+    prof_add(P_CLEAR, t0, (uint32_t)((r.x2 - r.x1) * (r.y2 - r.y1)));
     return GE_OK;
 }
 
@@ -389,10 +393,14 @@ long TC SLOT(ras, 7)(void *self, float z, const GERect *rect, unsigned long id) 
     if (!s->dev) return GE_LOST;
     if (!s->zbuf) return GE_OK;
     D3DRECT r = d3drect(rect);
-    int all = r.x2 <= r.x1 || r.y2 <= r.y1;
+    if (r.x2 <= r.x1 || r.y2 <= r.y1) {          /* DX7 passes the rectangle as is: an empty one clears nothing */
+        static int n;
+        if (!n++) d9log("ClearZBuffer with an empty rectangle %ld,%ld-%ld,%ld: nothing cleared, as DX7", r.x1, r.y1, r.x2, r.y2);
+        return GE_OK;
+    }
     LONGLONG t0 = prof_now();
-    IDirect3DDevice9_Clear(s->dev, all ? 0 : 1, all ? NULL : &r, D3DCLEAR_ZBUFFER, 0, z, 0);
-    prof_add(P_ZCLEAR, t0, all ? s->bbw * s->bbh : (uint32_t)((r.x2 - r.x1) * (r.y2 - r.y1)));
+    IDirect3DDevice9_Clear(s->dev, 1, &r, D3DCLEAR_ZBUFFER, 0, z, 0);
+    prof_add(P_ZCLEAR, t0, (uint32_t)((r.x2 - r.x1) * (r.y2 - r.y1)));
     return GE_OK;
 }
 

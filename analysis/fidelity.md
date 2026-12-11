@@ -28,6 +28,11 @@ The audit read every implemented ras slot that sets device state against its DX7
   - alpha test 1 with compare 6 (SetAlphaTestingCompareState is only ever called with 6);
   - viewport z range always 0..1.
 
+- MAXANISOTROPY: DX7 SetTexture (0x1000bf2d) sets min filter 3 (anisotropic) for the engine's filter mode 2 but never
+  sets MAXANISOTROPY (stage state 21; the only stage states DX7 sets are 1-6, 11-13 and 16-19), so it stays 1.
+  Ours no longer raises it to 8.
+- Clear / ClearZBuffer (0x1000a764 / 0x1000a8ce): the rectangle, floored, always goes to the device as one rect; an
+  empty one clears nothing. Ours now does the same (logged once if it happens) instead of clearing everything.
 - BeginScene (DX7 0x1000a6bb): sets the render target and calls the device's BeginScene, no clear. Ours no longer
   clears each frame (a leftover from the 2D-only build). Clear counts in a match (03h.18m.35s save): the
   engine calls ClearZBuffer twice a frame and Clear never; past the map edge it paints black itself, nothing
@@ -48,9 +53,7 @@ The audit read every implemented ras slot that sets device state against its DX7
     MadDocSoftware.bik play to the end, no exceptions.
 
 ## Intentional deviations
-- Anisotropic min filter: MAXANISOTROPY is set to 8; DX7 left it at 1.
 - Render state 2 (antialiasing) is not mapped, because D3D9 has no equivalent.
-- Clear with an empty rect clears the whole target.
 - ZENABLE is only set when a z-buffer exists.
 - Apart from the two DX7 early-outs above, the setters always mirror state to the device, with no cache early-outs.
 - The text path unlocks TextLock only when it locked it itself.
