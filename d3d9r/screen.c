@@ -178,6 +178,44 @@ static LRESULT CALLBACK keep_active_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
     return CallWindowProcA(g_game_proc, h, m, wp, lp);
 }
 
+#define D9_TEST_WS (WS_VISIBLE | WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX)
+/* the test window's frame rectangle: the client area is the mode size scaled down to fit the work area with its
+ * frame (a window larger than the screen gets clamped by the window manager); the back buffer stays the mode
+ * size and Present scales */
+static void d9_test_window_rect(unsigned long w, unsigned long h, int *x, int *y, int *ww, int *hh)
+{
+    RECT wa = {0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)};
+    SystemParametersInfoA(SPI_GETWORKAREA, 0, &wa, 0);
+    RECT fr = {0, 0, 100, 100};
+    AdjustWindowRect(&fr, D9_TEST_WS, FALSE);
+    LONG fw = fr.right - fr.left - 100, fh = fr.bottom - fr.top - 100;
+    float k = 1.0f, kx = (float)(wa.right - wa.left - fw - 32) / (float)w, ky = (float)(wa.bottom - wa.top - fh - 32 - 28) / (float)h;
+    if (kx < k) k = kx;
+    if (ky < k) k = ky;
+    if (k < 0.25f) k = 0.25f;
+    RECT r = {0, 0, (LONG)(w * k + 0.5f), (LONG)(h * k + 0.5f)};
+    AdjustWindowRect(&r, D9_TEST_WS, FALSE);
+    *ww = r.right - r.left; *hh = r.bottom - r.top;
+    *x = wa.left + 16; *y = wa.top + 16;
+}
+static void d9_keep_active(HWND hwnd, unsigned long w, unsigned long h)
+{
+    g_game_proc = (WNDPROC)SetWindowLongPtrA(hwnd, GWLP_WNDPROC, (LONG_PTR)keep_active_proc);
+    RECT cr; GetClientRect(hwnd, &cr);
+    d9log("D9R_WINDOWED: window %p is captioned, client %ldx%ld (game %lux%lu, scaled on present), focus loss hidden from the game",
+          (void *)hwnd, cr.right, cr.bottom, w, h);
+}
+/* the same for a window someone else created (D9R_DX7: the real DX7 renderer's CreateAWindow) */
+void d9_make_test_window(HWND hwnd, unsigned long w, unsigned long h)
+{
+    int x, y, ww, hh;
+    d9_test_window_rect(w, h, &x, &y, &ww, &hh);
+    SetWindowLongPtrA(hwnd, GWL_STYLE, D9_TEST_WS);
+    SetWindowLongPtrA(hwnd, GWL_EXSTYLE, 0);
+    SetWindowPos(hwnd, HWND_NOTOPMOST, x, y, ww, hh, SWP_NOACTIVATE | SWP_FRAMECHANGED | SWP_SHOWWINDOW);
+    d9_keep_active(hwnd, w, h);
+}
+
 /* CreateAWindow(pos, w, h, class, title, out, style, parent) */
 long TC SLOT(scr, 2)(void *self, const GE2DPoint *pos, unsigned long w, unsigned long h, uint8_t *cls, uint8_t *title,
                      GEWindow **out, unsigned long style, GEWindow *parent)
@@ -201,32 +239,13 @@ long TC SLOT(scr, 2)(void *self, const GE2DPoint *pos, unsigned long w, unsigned
     DWORD ex = 8;                                 /* WS_EX_TOPMOST */
     int keep_active = 0;
     if (style == 0 && !parent && d9_windowed()) {
-        /* the client area is the mode size scaled down to fit the work area with its frame (a window larger than
-         * the screen gets clamped by the window manager); the back buffer stays the mode size and Present scales */
-        ws = WS_VISIBLE | WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
-        RECT wa = {0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)};
-        SystemParametersInfoA(SPI_GETWORKAREA, 0, &wa, 0);
-        RECT fr = {0, 0, 100, 100};
-        AdjustWindowRect(&fr, ws, FALSE);
-        LONG fw = fr.right - fr.left - 100, fh = fr.bottom - fr.top - 100;
-        float k = 1.0f, kx = (float)(wa.right - wa.left - fw - 32) / (float)w, ky = (float)(wa.bottom - wa.top - fh - 32 - 28) / (float)h;
-        if (kx < k) k = kx;
-        if (ky < k) k = ky;
-        if (k < 0.25f) k = 0.25f;
-        RECT r = {0, 0, (LONG)(w * k + 0.5f), (LONG)(h * k + 0.5f)};
-        AdjustWindowRect(&r, ws, FALSE);
-        ww = r.right - r.left; hh = r.bottom - r.top;
-        x = wa.left + 16; y = wa.top + 16;
+        ws = D9_TEST_WS;
+        d9_test_window_rect(w, h, &x, &y, &ww, &hh);
         ex = 0;
         keep_active = 1;
     }
     HWND hwnd = CreateWindowExA(ex, c, t, ws, x, y, ww, hh, ph, NULL, *E.GEScreen_sInstance, NULL);
-    if (hwnd && keep_active) {
-        g_game_proc = (WNDPROC)SetWindowLongPtrA(hwnd, GWLP_WNDPROC, (LONG_PTR)keep_active_proc);
-        RECT cr; GetClientRect(hwnd, &cr);
-        d9log("D9R_WINDOWED: window %p is captioned, client %ldx%ld (game %lux%lu, scaled by Present), focus loss hidden from the game",
-              (void *)hwnd, cr.right, cr.bottom, w, h);
-    }
+    if (hwnd && keep_active) d9_keep_active(hwnd, w, h);
     d9log("CreateAWindow('%s', '%s', %d,%d %lux%lu style %lu) -> %p", c ? c : "", t ? t : "", x, y, w, h, style, (void *)hwnd);
     if (!hwnd) { *out = NULL; return GE_FAIL; }
     GEWindow *g = calloc(1, sizeof *g);

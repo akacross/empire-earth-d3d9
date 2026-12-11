@@ -7,6 +7,11 @@
  *     reads DX7's render target (IDirect3DDevice7::GetRenderTarget, then Lock) before the flip;
  *   - DX7Surface::CopyTo (surface slot 4) reports the cursor's 32x32 save-under, which "move"/"click" steer by.
  * DX7's rasterizer object is renamed to this plug-in's name, so the game keeps saving this plug-in as its choice.
+ * With D9R_WINDOWED=1 DX7 runs its own windowed path (as when the engine asks for a window), so it needs no
+ * focus: Capture is told "not fullscreen" (cooperative level DDSCL_NORMAL instead of exclusive), SetMode only
+ * records the mode index (DX7 changes the display mode only when exclusive), ActivateScreen gets the window's
+ * size set to the current mode (DX7 sizes its offscreen back buffer from it) and the main window is restyled
+ * like D3D9's test window. DX7's present blits the back buffer to the client area, scaled.
  * The vtables are patched in memory only. The logging stub (DX7HRTnLLogger.dll), if present, patches the same
  * vtables with counting thunks; whichever goes second calls the other, so both keep working. */
 #include "d9r.h"
@@ -20,7 +25,9 @@ extern volatile DWORD g_cursor_frame;
 
 static HMODULE g_real;
 static void *g_rast;
-static void *orig_showscene, *orig_copyto;
+static void *orig_showscene, *orig_copyto, *orig_capture, *orig_setmode, *orig_createwindow, *orig_activate;
+int d9_windowed(void);
+void d9_make_test_window(HWND hwnd, unsigned long w, unsigned long h);
 static DevState g_fake;                          /* only .hwnd is used by the ctl hook here */
 
 int dx7pass_on(void)
@@ -124,6 +131,49 @@ static long TC dx7_copyto(void *self, void *dst, GERect *sr, GERect *dr, unsigne
     return ((long (TC *)(void *, void *, GERect *, GERect *, unsigned char))orig_copyto)(self, dst, sr, dr, ck);
 }
 
+/* DX7Screen::Capture(window, fullscreen), screen slot 0 */
+static long TC dx7_capture(void *self, GEWindow *win, unsigned char fs)
+{
+    if (fs) d9log("D9R_DX7: Capture asked for fullscreen, DX7 runs windowed (D9R_WINDOWED)");
+    return ((long (TC *)(void *, GEWindow *, unsigned char))orig_capture)(self, win, 0);
+}
+
+/* DX7Screen::SetMode(index), screen slot 18: DX7 records +0x38 and changes the display mode only when captured
+ * fullscreen; record the index so the engine and ActivateScreen see the mode it asked for */
+static long TC dx7_setmode(void *self, unsigned long i)
+{
+    *(uint32_t *)((uint8_t *)self + 0x38) = (uint32_t)i;
+    const GEVideoMode *m = *(GEVideoMode **)((uint8_t *)self + 0x10) + i;
+    d9log("D9R_DX7: SetMode(%lu) = %ux%u %u bpp fmt %u recorded, display mode left alone", i, m->width, m->height, m->bpp, m->fmt);
+    return 0;
+}
+
+/* DX7Screen::CreateAWindow, screen slot 2: DX7's own window, then restyled as the test window */
+static long TC dx7_createwindow(void *self, const GE2DPoint *pos, unsigned long w, unsigned long h, void *cls,
+                                void *title, GEWindow **out, unsigned long style, GEWindow *parent)
+{
+    long r = ((long (TC *)(void *, const GE2DPoint *, unsigned long, unsigned long, void *, void *, GEWindow **,
+                           unsigned long, GEWindow *))orig_createwindow)(self, pos, w, h, cls, title, out, style, parent);
+    if (r == 0 && out && *out && style == 0 && !parent) d9_make_test_window((HWND)(*out)->hwnd, w, h);
+    return r;
+}
+
+/* DX7Rasterizer::ActivateScreen(id, texmgr, window, backbuffers, zbuffer, zfmt), rasterizer slot 0: windowed DX7
+ * sizes its back buffer and z-buffer from the window (+0x0c, +0x10); make that the current mode */
+static long TC dx7_activate(void *self, unsigned long id, void *texmgr, GEWindow *win, unsigned long bb,
+                            unsigned char z, unsigned long zfmt)
+{
+    uint8_t **recs = *(uint8_t ***)((uint8_t *)self + 0x20);
+    uint8_t *sc = recs && recs[id] ? *(uint8_t **)(recs[id] + 0x2a8) : NULL;
+    if (sc && win) {
+        const GEVideoMode *m = *(GEVideoMode **)(sc + 0x10) + *(uint32_t *)(sc + 0x38);
+        win->width = m->width; win->height = m->height;
+        d9log("D9R_DX7: ActivateScreen id %lu windowed, back buffer %ux%u", id, m->width, m->height);
+    }
+    return ((long (TC *)(void *, unsigned long, void *, GEWindow *, unsigned long, unsigned char, unsigned long))
+            orig_activate)(self, id, texmgr, win, bb, z, zfmt);
+}
+
 static int load_real(void)
 {
     if (g_real) return 1;
@@ -159,6 +209,16 @@ void *dx7pass_rasterizer(const char *name)
     void **svt = (void **)GetProcAddress(g_real, "??_7DX7Surface@@6B@");
     if (svt) patch(svt, 4, (void *)dx7_copyto, &orig_copyto);
     else d9log("D9R_DX7: DX7Surface vtable not exported; cursor steering won't work");
+    if (d9_windowed()) {
+        void **scvt = (void **)GetProcAddress(g_real, "??_7DX7Screen@@6B@");
+        if (scvt) {
+            patch(scvt, 0, (void *)dx7_capture, &orig_capture);
+            patch(scvt, 2, (void *)dx7_createwindow, &orig_createwindow);
+            patch(scvt, 18, (void *)dx7_setmode, &orig_setmode);
+            patch(*(void ***)g_rast, 0, (void *)dx7_activate, &orig_activate);
+            d9log("D9R_DX7: windowed (Capture, CreateAWindow, SetMode, ActivateScreen hooked)");
+        } else d9log("D9R_DX7: DX7Screen vtable not exported; DX7 stays fullscreen");
+    }
     g_ctl_shot = dx7_shot;
     d9log("D9R_DX7: rasterizer %p, ShowScene and CopyTo hooked", g_rast);
     return g_rast;
