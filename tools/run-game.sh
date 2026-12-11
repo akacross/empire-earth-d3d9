@@ -63,6 +63,8 @@ if [ "$deploy" = 1 ]; then
     for s in SDL3 SDL2; do                        # the SDL input backends load these (tools/get-sdl.sh)
         if [ -f "$ROOT/third_party/sdl/$s/bin/$s.dll" ]; then cp "$ROOT/third_party/sdl/$s/bin/$s.dll" "$G/d3d9-renderer/"; fi
     done
+    # the SDL sound mixer (sound/build.sh); D9R_AUDIO=miles keeps the Miles mixer
+    if [ -f "$ROOT/sound/SDL Sound Mixer.dll" ]; then cp "$ROOT/sound/SDL Sound Mixer.dll" "$G/"; fi
     echo "deployed d3d9r/D3D9Renderer.dll ($(git -C "$ROOT" log -1 --format=%h 2>/dev/null || echo '?'))"
 fi
 

@@ -66,6 +66,14 @@ static void *engine_dsound(void)
 }
 static void *g_ds_set;
 
+/* with the SDL Sound Mixer (sound/) active, Bink's sound goes into it instead of DirectSound */
+static void *sdl_mixer_bink(void)
+{
+    HMODULE m = GetModuleHandleA("SDL Sound Mixer.dll");
+    void *(*get)(void) = m ? (void *(*)(void))(void *)GetProcAddress(m, "SndBinkSoundSystem") : NULL;
+    return get ? get() : NULL;
+}
+
 typedef struct Movie {
     void **vt;                   /* 0x00 */
     LONG refcount;               /* 0x04 UReferenceCounter */
@@ -91,8 +99,11 @@ static DWORD WINAPI play_bink(void *arg)
     Movie *mv = arg;
     _controlfp(_PC_53, _MCW_PC);                 /* DX7: UMSetFloatingPointPrecision(0x10000), rounding to nearest */
     _controlfp(_RC_NEAR, _MCW_RC);
-    void *ds = engine_dsound();
-    if (ds && ds != g_ds_set && BK.SetSoundSystem && BK.OpenDirectSound) {
+    void *ds = NULL, *sdl = BK.SetSoundSystem ? sdl_mixer_bink() : NULL;
+    if (sdl) {
+        if (sdl != g_ds_set) { BK.SetSoundSystem(sdl, 0); g_ds_set = sdl; }
+        ds = sdl;
+    } else if ((ds = engine_dsound()) && ds != g_ds_set && BK.SetSoundSystem && BK.OpenDirectSound) {
         BK.SetSoundSystem(BK.OpenDirectSound, (uintptr_t)ds);
         g_ds_set = ds;
     }
@@ -110,7 +121,7 @@ static DWORD WINAPI play_bink(void *arg)
     mv->w = hd->Width; mv->h = hd->Height; mv->buf = buf;
     LeaveCriticalSection(&mv->cs);
     d9log("movie: playing '%s' %ux%u, %u frames%s", mv->path, hd->Width, hd->Height, hd->Frames,
-          ds ? "" : " (no engine DirectSound: silent)");
+          sdl ? ", sound through the SDL mixer" : ds ? ", sound through DirectSound" : " (no engine DirectSound: silent)");
     mv->playing = 1;
     mv->just_started = 0;
     while (!mv->stop && !mv->done) {

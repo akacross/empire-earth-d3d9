@@ -46,6 +46,14 @@ game's `d3d9-renderer` folder. `tools/get-sdl.sh` downloads the pinned, checksum
   options).
 - SDL is distributed under the zlib license; it isn't included in this repository.
 
+## Sound (SDL)
+
+`SDL Sound Mixer.dll` (built by `sound/build.sh`) replaces the game's Miles sound mixer. Put it in the game
+folder next to `D3D9Renderer.dll`; it uses the same `SDL3.dll` / `SDL2.dll` in `d3d9-renderer`. It mixes at
+48 kHz, where Miles played everything at 22 kHz, and plays the Bink movies' sound too. `D9R_AUDIO=miles`
+keeps Miles. Details in [analysis/audio.md](analysis/audio.md). dr_wav and dr_mp3 (public domain / MIT-0) are
+in `sound/external/`.
+
 ## Build
 
 You need `i686-w64-mingw32-gcc` (MinGW-w64, 32-bit) and Python 3.
