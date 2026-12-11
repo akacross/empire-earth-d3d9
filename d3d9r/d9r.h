@@ -143,6 +143,9 @@ typedef struct DevState {
     void *d7tex;                 /* texture bound through the IDirect3DDevice7 stand-in, until the engine binds one */
     DWORD vp2d[2];               /* viewport size the loaded 2D projection was built for */
     void *d7tex_com[2];          /* surfaces bound through IDirect3DDevice7::SetTexture, for GetTexture */
+    /* MSAA (msaa.c): drawing goes to ms_rt/ms_z; the back buffer is resolved from it when read */
+    IDirect3DSurface9 *ms_rt, *ms_z, *auto_z;
+    int ms_n, ms_dirty, back_dirty;
 } DevState;
 
 /* DX7's per-screen state object (0x74 bytes), kept for code that reads it: rasterizer +0x6c[id] */
@@ -287,4 +290,16 @@ typedef struct EngineFns {
 } EngineFns;
 extern EngineFns E;
 
+/* msaa.c */
+extern int g_msaa_want;
+void ms_gpu_(DevState *s);
+void ms_read_(DevState *s);
+static inline void ms_gpu(DevState *s) { if (s->ms_rt) ms_gpu_(s); }            /* before drawing */
+static inline void ms_read(DevState *s) { if (s->ms_dirty) ms_read_(s); }       /* before reading the back buffer */
+static inline void ms_write(DevState *s) { ms_read(s); if (s->ms_rt) s->back_dirty = 1; }   /* before writing it */
+DevState *ms_back_dev(const void *backsurf);
+void ms_frame(DevState *s);
+void ms_drop(DevState *s);
+
 #endif
+

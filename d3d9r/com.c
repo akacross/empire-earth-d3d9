@@ -337,6 +337,7 @@ HRESULT WINAPI COMM(d3d7, 10)(void *self, DWORD n, const D3DRECT *r, DWORD flags
     SEEN(2, 10);
     DevState *s = DS(self); NODEV(s);
     if (!s->zbuf) flags &= ~(D3DCLEAR_ZBUFFER | D3DCLEAR_STENCIL);
+    if (flags & D3DCLEAR_TARGET) ms_gpu(s);
     return IDirect3DDevice9_Clear(s->dev, n, r, flags, c, z, st);
 }
 
@@ -528,6 +529,7 @@ HRESULT WINAPI COMM(d3d7, 25)(void *self, D3DPRIMITIVETYPE t, DWORD fvf, void *v
     StageFix f;
     d7draw_begin(s, t, fvf, n, &f);
     if (g_probe) probe_d7draw(s, fvf, v, n);
+    ms_gpu(s);
     HRESULT hr = IDirect3DDevice9_DrawPrimitiveUP(s->dev, t, p, v, fvf_stride(fvf));
     d7draw_end(s, &f);
     LeaveCriticalSection(&g_ras.cs);
@@ -542,6 +544,7 @@ HRESULT WINAPI COMM(d3d7, 26)(void *self, D3DPRIMITIVETYPE t, DWORD fvf, void *v
     EnterCriticalSection(&g_ras.cs);
     StageFix f;
     d7draw_begin(s, t, fvf, nv, &f);
+    ms_gpu(s);
     HRESULT hr = IDirect3DDevice9_DrawIndexedPrimitiveUP(s->dev, t, 0, nv, p, idx, D3DFMT_INDEX16, v, fvf_stride(fvf));
     d7draw_end(s, &f);
     LeaveCriticalSection(&g_ras.cs);

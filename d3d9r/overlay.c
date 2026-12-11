@@ -34,6 +34,7 @@ static void begin(DevState *s)
 {
     if (!s->in_scene && SUCCEEDED(IDirect3DDevice9_BeginScene(s->dev))) s->in_scene = 1;
     IDirect3DDevice9_SetFVF(s->dev, VTX_FVF);
+    ms_gpu(s);
 }
 /* the white material + "lit colour from the material" setup Draw3DLine and DrawGridLines use */
 static void white_material(void *self, DevState *s, unsigned long id)

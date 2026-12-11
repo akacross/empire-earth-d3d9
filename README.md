@@ -54,6 +54,22 @@ folder next to `D3D9Renderer.dll`; it uses the same `SDL3.dll` / `SDL2.dll` in `
 keeps Miles. Details in [analysis/audio.md](analysis/audio.md). dr_wav and dr_mp3 (public domain / MIT-0) are
 in `sound/external/`.
 
+## Video options
+
+The game's Video Settings screen has a "Fullscreen Antialiasing" checkbox that the shipped UI data keeps
+hidden. The renderer shows it, next to Vertical Sync, by changing the loaded controls table in memory: no game
+file changes. Ticking it turns on 4x multisample antialiasing at once. The choice is saved in
+`d3d9-renderer/settings.ini`, not the registry:
+
+```ini
+[video]
+antialiasing=1
+antialiasing_samples=4   ; 2 to 16, as far as the card supports
+```
+
+It is off by default, which renders exactly as before. Cancel doesn't undo it: the box applies as soon as
+it's clicked. Details in [analysis/settings-ui.md](analysis/settings-ui.md).
+
 ## Build
 
 You need `i686-w64-mingw32-gcc` (MinGW-w64, 32-bit) and Python 3.

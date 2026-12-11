@@ -414,6 +414,8 @@ static long gpu_save(Surf *back, const RECT *sr, Surf *dst, const RECT *dr)
         IDirect3DDevice9_UpdateSurface(ds->dev, sys, NULL, rs, NULL);
         IDirect3DSurface9_Release(sys);
     }
+    DevState *bs = ms_back_dev(back);
+    if (bs) ms_read(bs);
     HRESULT hr = rs ? IDirect3DDevice9_StretchRect(ds->dev, back->d3dsurf, sr, rs, full ? NULL : dr, D3DTEXF_NONE) : E_FAIL;
     if (rs) IDirect3DSurface9_Release(rs);
     prof_add(P_GPUBLIT, t0, w * h);
@@ -449,6 +451,8 @@ static int view_of(Surf *s, View *v, D3DLOCKED_RECT *lr, int write)
         return 1;
     }
     if (s->kind == SK_BACK && s->d3dsurf) {
+        DevState *bs = ms_back_dev(s);
+        if (bs) { if (write) ms_write(bs); else ms_read(bs); }
         if (FAILED(IDirect3DSurface9_LockRect(s->d3dsurf, lr, NULL, write ? 0 : D3DLOCK_READONLY))) return 0;
         v->bits = lr->pBits; v->pitch = lr->Pitch; v->f = &FMT[1];
         v->w = s->desc.width; v->h = s->desc.height;
@@ -789,6 +793,8 @@ long TC SLOT(srf, 26)(void *self)                         /* Lock */
     if (S->kind == SK_BACK) {
         D3DLOCKED_RECT lr;
         LONGLONG t0 = prof_now();
+        DevState *bs = ms_back_dev(S);
+        if (bs) ms_write(bs);
         HRESULT hr = IDirect3DSurface9_LockRect(S->d3dsurf, &lr, NULL, 0);
         prof_add(P_LOCKBACK, t0, 1);
         if (FAILED(hr)) return GE_FAIL;
@@ -817,6 +823,8 @@ long TC SLOT(srf, 29)(void *self)                         /* TextLock */
     if (surftrace_on(S)) surftrace(S, "TextLock", __builtin_return_address(0));
     if (S->kind == SK_BACK) {
         LONGLONG t0 = prof_now();
+        DevState *bs = ms_back_dev(S);
+        if (bs) ms_write(bs);
         HRESULT hr = IDirect3DSurface9_GetDC(S->d3dsurf, &S->backdc);
         prof_add(P_DCBACK, t0, 1);
         if (FAILED(hr)) return GE_FAIL;

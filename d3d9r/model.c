@@ -185,6 +185,7 @@ long TC SLOT(ras, 75)(void *self, uint8_t *m, unsigned long id, float lod_scale,
                 continue;
             }
             IDirect3DDevice9_SetFVF(s->dev, VTX_FVF);
+            ms_gpu(s);
             HRESULT hr = IDirect3DDevice9_DrawIndexedPrimitiveUP(s->dev, D3DPT_TRIANGLELIST, 0, U(mat, 0x38), np,
                                                                  pa->idx + p0 * 3, D3DFMT_INDEX16, v, sizeof(Vtx));
             if (FAILED(hr)) rv = GE_FAIL;

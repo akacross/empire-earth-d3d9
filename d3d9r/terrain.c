@@ -292,6 +292,7 @@ long TC SLOT(ras, 80)(void *self, void *vp, uint8_t *list, unsigned long id)
             continue;
         }
         if (n) {
+            ms_gpu(s);
             hr = IDirect3DDevice9_DrawPrimitiveUP(s->dev, D3DPT_TRIANGLELIST, n / 3, g_vb, sizeof(Vtx));
             n = 0;
         }

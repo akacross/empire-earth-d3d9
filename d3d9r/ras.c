@@ -347,7 +347,7 @@ void TC SLOT(ras, 77)(void *self, Surf *surf, unsigned long id)          /* SetR
         if (!warned++) d9log("SetRenderTarget: non-back-buffer target %p (type %u) not supported", (void *)surf, surf->desc.type);
         return;
     }
-    if (surf->d3dsurf) IDirect3DDevice9_SetRenderTarget(s->dev, 0, surf->d3dsurf);
+    if (surf->d3dsurf) IDirect3DDevice9_SetRenderTarget(s->dev, 0, s->ms_rt ? s->ms_rt : surf->d3dsurf);
     if (s->bbw != surf->desc.width || s->bbh != surf->desc.height) s->mode2d = 0;
     s->bbw = surf->desc.width; s->bbh = surf->desc.height;
     if (id < MAX_SCREENS) { R->d7[id].rtw = s->bbw; R->d7[id].rth = s->bbh; }
@@ -394,6 +394,7 @@ long TC SLOT(ras, 6)(void *self, const GEColor *c, const GERect *rect, unsigned 
         return GE_OK;
     }
     LONGLONG t0 = prof_now();
+    ms_gpu(s);
     IDirect3DDevice9_Clear(s->dev, 1, &r, D3DCLEAR_TARGET, col, 1.0f, 0);
     prof_add(P_CLEAR, t0, (uint32_t)((r.x2 - r.x1) * (r.y2 - r.y1)));
     return GE_OK;
@@ -438,6 +439,7 @@ static int try_reset(Ras *r, unsigned long id)
     HRESULT hr = IDirect3DDevice9_TestCooperativeLevel(s->dev);
     if (hr == D3DERR_DEVICELOST) return 0;
     if (hr != D3DERR_DEVICENOTRESET && hr != D3D_OK) return 0;
+    ms_drop(s);
     if (s->back->d3dsurf) { IDirect3DSurface9_Release(s->back->d3dsurf); s->back->d3dsurf = NULL; }
     if (s->txt_tex) { IDirect3DTexture9_Release(s->txt_tex); s->txt_tex = NULL; s->txt_w = s->txt_h = 0; }
     surf_drop_rts();
@@ -458,6 +460,7 @@ void movie_test_hook(unsigned long id);
 static void write_shot(DevState *s, const char *path)
 {
     D3DLOCKED_RECT lr;
+    ms_read(s);
     if (FAILED(IDirect3DSurface9_LockRect(s->back->d3dsurf, &lr, NULL, D3DLOCK_READONLY))) return;
     HANDLE f = CreateFileA(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
     if (f != INVALID_HANDLE_VALUE) {
@@ -587,6 +590,8 @@ void ctl_hook(DevState *s)
         }
         else if (!strcmp(cmd, "key")) { input_key(a, 1); snprintf(follow, sizeof follow, "__kup %d\n", a); resume = now + 150; }
         else if (!strcmp(cmd, "__kup")) { input_key(a, 0); resume = now + 150; }
+        else if (!strcmp(cmd, "msaa")) { g_msaa_want = (int)a; continue; }   /* test: switch MSAA without the menu */
+        else if (!strcmp(cmd, "ui")) { extern int uiopts_apply(void); uiopts_apply(); continue; }
         else if (!strcmp(cmd, "char")) { PostMessageA(s->hwnd, WM_CHAR, (WPARAM)a, 1); resume = now + 60; }   /* text fields */
         else if (!strcmp(cmd, "wait")) resume = now + (DWORD)a;
         else if (!strcmp(cmd, "probe")) { extern int g_probe; g_probe = 1; snprintf(follow, sizeof follow, "__probe_off\n"); resume = now + 1; }
@@ -649,8 +654,11 @@ long TC SLOT(ras, 66)(void *self, unsigned long id)                      /* Show
     shot_hook(s);
     ctl_hook(s);
     LONGLONG t0 = prof_now();
+    { extern void uiopts_frame(void); uiopts_frame(); }
     EnterCriticalSection(&R->cs);
+    ms_read(s);
     HRESULT hr = IDirect3DDevice9_Present(s->dev, NULL, NULL, NULL, NULL);
+    ms_frame(s);
     s->frame_open = 0;
     s->last_present = GetTickCount();
     LeaveCriticalSection(&R->cs);
@@ -692,6 +700,7 @@ void ras_front_end(DevState *s, int present)
 {
     if (present) {
         if (s->in_scene) { IDirect3DDevice9_EndScene(s->dev); s->in_scene = 0; }
+        ms_read(s);
         HRESULT hr = IDirect3DDevice9_Present(s->dev, NULL, NULL, NULL, NULL);
         static unsigned n;
         if (++n == 1 || n % 1000 == 0) d9log("front: cursor drawn on the front surface and presented (%u times), hr %08lx", n, hr);
@@ -904,6 +913,7 @@ static void draw_tris(DevState *s, const uint16_t *idx, UINT nidx, const Vtx *v,
         if (SUCCEEDED(IDirect3DDevice9_BeginScene(s->dev))) s->in_scene = 1;
     }
     IDirect3DDevice9_SetFVF(s->dev, VTX_FVF);
+    ms_gpu(s);
     IDirect3DDevice9_DrawIndexedPrimitiveUP(s->dev, D3DPT_TRIANGLELIST, 0, nv, nidx / 3, idx, D3DFMT_INDEX16, v, sizeof(Vtx));
 }
 
@@ -1063,6 +1073,7 @@ long TC SLOT(ras, 20)(void *self, uint8_t *lines, unsigned long n, unsigned long
     }
     if (!s->in_scene && SUCCEEDED(IDirect3DDevice9_BeginScene(s->dev))) s->in_scene = 1;
     IDirect3DDevice9_SetFVF(s->dev, VTX_FVF);
+    ms_gpu(s);
     IDirect3DDevice9_DrawPrimitiveUP(s->dev, D3DPT_LINELIST, n, v, sizeof(Vtx));
     if (v != stackbuf) free(v);
     LeaveCriticalSection(&R->cs);
@@ -1406,13 +1417,15 @@ long ras_fill_back(Surf *dstsurf, const RECT *r0, uint32_t argb)
     for (int i = 0; i < MAX_SCREENS; i++) {
         DevState *s = &r->st[i];
         if (s->back != dstsurf || !s->dev) continue;
-        if (!r0) { IDirect3DDevice9_ColorFill(s->dev, dstsurf->d3dsurf, NULL, argb); return GE_OK; }
+        IDirect3DSurface9 *t = s->ms_rt ? s->ms_rt : dstsurf->d3dsurf;
+        ms_gpu(s);
+        if (!r0) { IDirect3DDevice9_ColorFill(s->dev, t, NULL, argb); return GE_OK; }
         RECT rr = *r0;
         if (rr.left < 0) rr.left = 0;
         if (rr.top < 0) rr.top = 0;
         if (rr.right > (LONG)s->bbw) rr.right = s->bbw;
         if (rr.bottom > (LONG)s->bbh) rr.bottom = s->bbh;
-        if (rr.right > rr.left && rr.bottom > rr.top) IDirect3DDevice9_ColorFill(s->dev, dstsurf->d3dsurf, &rr, argb);
+        if (rr.right > rr.left && rr.bottom > rr.top) IDirect3DDevice9_ColorFill(s->dev, t, &rr, argb);
         return GE_OK;
     }
     return GE_FAIL;
