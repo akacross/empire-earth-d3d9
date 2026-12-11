@@ -233,8 +233,11 @@ long TC SLOT(mov, 6)(void *self)                           /* RenderFrame */
 }
 
 /* Test hook: with D9R_TESTMOVIE=<path> in the environment, the first frames after start-up play that
- * movie over the screen (as the engine's intro would, through the same object and methods). Only for
- * checking playback when the game's own intro is switched off (dreXmod SkipIntroMovie). */
+ * movie through the same object and methods the engine's intro uses. Only for checking playback when
+ * the game's own intro is switched off (dreXmod SkipIntroMovie). Like the intro (EE-AOC 0x5439b5, which
+ * plays Movies\Sierra.bik, MadDocSoftware.bik and Empire Earth.bik through CreateMovie with the
+ * rectangle 0,0-640,480 and no looping) it uses that rectangle; D9R_TESTMOVIE_FULL=1 uses the full screen
+ * form (slot 9) instead. */
 void movie_test_hook(unsigned long id)
 {
     static int state;                            /* 0 unchecked, 1 playing, 2 done/off */
@@ -244,7 +247,10 @@ void movie_test_hook(unsigned long id)
         char p[MAX_PATH];
         DWORD n = GetEnvironmentVariableA("D9R_TESTMOVIE", p, sizeof p);
         if (!n || n >= sizeof p) { state = 2; return; }
-        mv = movie_create(p, id, NULL, 0);
+        static const GERect intro = {480.0f, 0.0f, 640.0f, 0.0f};      /* bottom, left, right, top */
+        char full[8];
+        int is_full = GetEnvironmentVariableA("D9R_TESTMOVIE_FULL", full, sizeof full) && full[0] == '1';
+        mv = movie_create(p, id, is_full ? NULL : &intro, 0);
         if (!mv) { state = 2; return; }
         state = 1;
     }

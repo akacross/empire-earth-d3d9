@@ -28,6 +28,21 @@ The audit read every implemented ras slot that sets device state against its DX7
   - alpha test 1 with compare 6 (SetAlphaTestingCompareState is only ever called with 6);
   - viewport z range always 0..1.
 
+- Movies (REA decompiles of DX7Movie, 0x10002131–0x10002962, and of the intro, EE-AOC 0x5439b5):
+  - The intro plays Movies\Sierra.bik, MadDocSoftware.bik and Empire Earth.bik (that one isn't installed) through
+    CreateMovie with the rectangle 0,0-640,480 (GERect bottom 480, right 640), not looping. Each frame:
+    RenderFrame, then ShowScene; Esc, Space or a mouse button stops it; then Clear of the rectangle and
+    a mode change to 1024x768. dreXmod's SkipIntroMovie skips all of it.
+  - DX7 RenderFrame copies the frame into that rectangle (byte 0x5d set by the rectangle constructor), or onto the
+    whole screen for the full-screen form, through CopyTo (a DirectDraw stretch Blt). So on a 1920x1080
+    screen the intro sits in the top-left 640x480, as ours does, unless dreXmod changes the rectangle
+    (dreXmod.dll is packed; not checked).
+  - GetIsReady returns byte 0x5b (set after the first frame is copied), GetIsPlaying 0x58, GetJustStarted 0x5c;
+    0x5a means finished (last frame, non-looping) and feeds ShouldStop. Ours matches.
+  - Sound: Bink on the engine mixer's IDirectSound, as DX7. Checked with the test hook (D9R_TESTMOVIE, now
+    using the intro's rectangle; D9R_TESTMOVIE_FULL=1 for the full-screen form): Sierra.bik and
+    MadDocSoftware.bik play to the end, no exceptions.
+
 ## Intentional deviations
 - Anisotropic min filter: MAXANISOTROPY is set to 8; DX7 left it at 1.
 - Render state 2 (antialiasing) is not mapped, because D3D9 has no equivalent.
