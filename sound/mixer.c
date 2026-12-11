@@ -203,11 +203,13 @@ static int mp3_open(Voice *v)
     v->base = v->n = 0; v->ended = 0;
     return v->win != NULL;
 }
+static unsigned g_mp3_seeks;
 static void mp3_fill(Voice *v, uint64_t from)
 {
     unsigned ch = v->w->ch;
     if (from != v->base + v->n) {               /* seek (loop, offset): restart the window there */
         drmp3_seek_to_pcm_frame(v->dec, from);
+        g_mp3_seeks++;
         memset(v->win, 0, 3 * ch * sizeof(float));
         v->ended = 0;
     } else if (v->n >= 3) {
@@ -310,14 +312,15 @@ static void mix(float *out, int frames)
         for (int f = 0; f < frames; f++) {
             int64_t i = (int64_t)v->pos;
             if (w->mp3) {
+                /* frames i-1 .. i+2 are read; the window holds [base-3, base+n) (3 frames of history) */
                 uint64_t u = (uint64_t)i, end = v->base + v->n;
                 if (v->ended && u >= end) {
                     if (v->loop && w->frames) { v->pos -= (double)w->frames; if (v->pos < 0) v->pos = 0; i = (int64_t)v->pos; mp3_fill(v, (uint64_t)i); }
                     else { v->playing = 0; break; }
-                } else if (!(u >= v->base && u + 2 < end) && !v->ended) {
-                    mp3_fill(v, u >= v->base && u <= end ? end : u);   /* next block, or seek when outside the window */
-                } else if (u < v->base) {
-                    mp3_fill(v, u);
+                } else if (i - 1 < (int64_t)v->base - 3 || u > end) {
+                    mp3_fill(v, u ? u - 1 : 0);                         /* outside the window (offset): seek */
+                } else if (u + 2 >= end && !v->ended) {
+                    mp3_fill(v, end);                                   /* the next block, keeping history */
                 }
             } else if ((uint64_t)i >= w->frames) {
                 if (v->loop && w->frames) { while (v->pos >= (double)w->frames) v->pos -= (double)w->frames; i = (int64_t)v->pos; }
@@ -788,7 +791,7 @@ EXPORT long SPIMDeactivateMixer(void)
     snd_out_close();
     g_out = NULL; g_active = 0;
     if (g_ds) { ((unsigned long (WINAPI *)(void *))(*(void ***)g_ds)[2])(g_ds); g_ds = NULL; }
-    sndlog("deactivated");
+    sndlog("deactivated (%u MP3 seeks)", g_mp3_seeks);
     return 0;
 }
 
