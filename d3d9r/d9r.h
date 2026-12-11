@@ -64,7 +64,7 @@ typedef struct Surf {
     FakeCom *dds;                /* 0x48 DX7: IDirectDrawSurface7* */
     struct Screen *screen;       /* 0x4c */
     uint8_t *mem;                /* 0x50 locked memory pointer */
-    HDC dc;                      /* 0x54 text DC (the DIB's DC for CPU surfaces) */
+    HDC dc;                      /* 0x54 text DC (the DIB's DC for CPU surfaces), only between TextLock and TextUnlock */
     uint32_t pitch;              /* 0x58 */
     uint8_t locked, textlocked, _pad5e[2];   /* 0x5c */
     /* ---- ours */

@@ -823,7 +823,12 @@ long TC SLOT(srf, 29)(void *self)                         /* TextLock */
     } else {
         if (!S->dib) return GE_FAIL;
         sync_cpu(S);
-        if (!S->dc) { S->dc = CreateCompatibleDC(NULL); S->dc_old = SelectObject(S->dc, S->dib); }
+        /* a fresh DC per lock, gone at TextUnlock, as DX7's GetDC/ReleaseDC pair gives. dreXmod calls DeleteDC on
+         * the handle after ReleaseDC; a DC kept for the surface's lifetime would be dead from then on and its
+         * GDI+ drawing (the HUDPlayers score panel) would go nowhere. */
+        S->dc = CreateCompatibleDC(NULL);
+        if (!S->dc) return GE_FAIL;
+        S->dc_old = SelectObject(S->dc, S->dib);
     }
     S->textlocked = 1;
     return GE_OK;
@@ -836,7 +841,11 @@ long TC SLOT(srf, 30)(void *self)                         /* TextUnlock */
         IDirect3DSurface9_ReleaseDC(S->d3dsurf, S->backdc); S->backdc = NULL;
         prof_add(P_DCBACK, t0, 0);
     }
-    else { GdiFlush(); mark_dirty(S); }
+    else {
+        GdiFlush();
+        if (S->dc) { SelectObject(S->dc, S->dc_old); DeleteDC(S->dc); S->dc = NULL; }
+        mark_dirty(S);
+    }
     S->textlocked = 0;
     return GE_OK;
 }
