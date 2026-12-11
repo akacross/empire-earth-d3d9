@@ -141,7 +141,6 @@ typedef struct DevState {
     IDirect3DTexture9 *null_tex;
     IDirect3DTexture9 *txt_tex; uint32_t txt_w, txt_h;   /* dynamic texture for back-buffer text */
     void *d7tex;                 /* texture bound through the IDirect3DDevice7 stand-in, until the engine binds one */
-    int frame_cleared;
     DWORD vp2d[2];               /* viewport size the loaded 2D projection was built for */
     void *d7tex_com[2];          /* surfaces bound through IDirect3DDevice7::SetTexture, for GetTexture */
 } DevState;
@@ -193,7 +192,7 @@ static inline GEScreenRecord *rec(Ras *r, unsigned long id)
 static inline DevState *dst(Ras *r, unsigned long id) { return &r->st[id < MAX_SCREENS ? id : 0]; }
 
 /* per-frame timing probes (main.c): logged once a second when frames are slow */
-enum { P_UPLOAD, P_CPUBLIT, P_GPUBLIT, P_LOCKBACK, P_DCBACK, P_TEXT, P_PRESENT, P_FILL, P_MODEL, P_NCAT };
+enum { P_UPLOAD, P_CPUBLIT, P_GPUBLIT, P_LOCKBACK, P_DCBACK, P_TEXT, P_PRESENT, P_FILL, P_MODEL, P_CLEAR, P_ZCLEAR, P_NCAT };
 LONGLONG prof_now(void);
 void prof_add(int cat, LONGLONG t0, uint32_t amount);
 void prof_frame(void);

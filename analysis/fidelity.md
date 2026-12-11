@@ -28,6 +28,10 @@ The audit read every implemented ras slot that sets device state against its DX7
   - alpha test 1 with compare 6 (SetAlphaTestingCompareState is only ever called with 6);
   - viewport z range always 0..1.
 
+- BeginScene (DX7 0x1000a6bb): sets the render target and calls the device's BeginScene, no clear. Ours no longer
+  clears each frame (a leftover from the 2D-only build). Clear counts in a match (03h.18m.35s save): the
+  engine calls ClearZBuffer twice a frame and Clear never; past the map edge it paints black itself, nothing
+  stale shows after the camera moves (re-work/shots/noclear-1).
 - Movies (REA decompiles of DX7Movie, 0x10002131–0x10002962, and of the intro, EE-AOC 0x5439b5):
   - The intro plays Movies\Sierra.bik, MadDocSoftware.bik and Empire Earth.bik (that one isn't installed) through
     CreateMovie with the rectangle 0,0-640,480 (GERect bottom 480, right 640), not looping. Each frame:
@@ -46,7 +50,6 @@ The audit read every implemented ras slot that sets device state against its DX7
 ## Intentional deviations
 - Anisotropic min filter: MAXANISOTROPY is set to 8; DX7 left it at 1.
 - Render state 2 (antialiasing) is not mapped, because D3D9 has no equivalent.
-- BeginScene clears the back buffer every frame. This was kept from the 2D build as a safety measure.
 - Clear with an empty rect clears the whole target.
 - ZENABLE is only set when a z-buffer exists.
 - Apart from the two DX7 early-outs above, the setters always mirror state to the device, with no cache early-outs.

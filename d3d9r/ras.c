@@ -351,11 +351,9 @@ long TC SLOT(ras, 4)(void *self, Surf *surf, unsigned long id)           /* Begi
     s->frame_open = 1;
     LeaveCriticalSection(&R->cs);
     if (!s->in_scene && SUCCEEDED(IDirect3DDevice9_BeginScene(s->dev))) s->in_scene = 1;
-    /* 2D-only build: in a match nothing paints the world, so clear once per frame (black world) */
-    if (s->zbuf && surf == s->back && !s->frame_cleared) {
-        IDirect3DDevice9_Clear(s->dev, 0, NULL, D3DCLEAR_TARGET | D3DCLEAR_ZBUFFER, 0xff000000, 1.0f, 0);
-        s->frame_cleared = 1;
-    }
+    /* DX7 BeginScene (0x1000a6bb) only sets the render target and calls the device's BeginScene: no clear.
+     * In a match the engine clears the z-buffer itself (ClearZBuffer, twice a frame) and never the colour
+     * buffer; the terrain and the interface cover the screen. */
     return GE_OK;
 }
 
@@ -379,7 +377,9 @@ long TC SLOT(ras, 6)(void *self, const GEColor *c, const GERect *rect, unsigned 
     D3DRECT r = d3drect(rect);
     D3DCOLOR col = D3DCOLOR_COLORVALUE(c->r, c->g, c->b, 1.0f);
     int all = r.x2 <= r.x1 || r.y2 <= r.y1;
+    LONGLONG t0 = prof_now();
     IDirect3DDevice9_Clear(s->dev, all ? 0 : 1, all ? NULL : &r, D3DCLEAR_TARGET, col, 1.0f, 0);
+    prof_add(P_CLEAR, t0, all ? s->bbw * s->bbh : (uint32_t)((r.x2 - r.x1) * (r.y2 - r.y1)));
     return GE_OK;
 }
 
@@ -390,7 +390,9 @@ long TC SLOT(ras, 7)(void *self, float z, const GERect *rect, unsigned long id) 
     if (!s->zbuf) return GE_OK;
     D3DRECT r = d3drect(rect);
     int all = r.x2 <= r.x1 || r.y2 <= r.y1;
+    LONGLONG t0 = prof_now();
     IDirect3DDevice9_Clear(s->dev, all ? 0 : 1, all ? NULL : &r, D3DCLEAR_ZBUFFER, 0, z, 0);
+    prof_add(P_ZCLEAR, t0, all ? s->bbw * s->bbh : (uint32_t)((r.x2 - r.x1) * (r.y2 - r.y1)));
     return GE_OK;
 }
 
@@ -613,7 +615,6 @@ long TC SLOT(ras, 66)(void *self, unsigned long id)                      /* Show
     if (s->in_scene) { IDirect3DDevice9_EndScene(s->dev); s->in_scene = 0; }
     shot_hook(s);
     ctl_hook(s);
-    s->frame_cleared = 0;
     LONGLONG t0 = prof_now();
     EnterCriticalSection(&R->cs);
     HRESULT hr = IDirect3DDevice9_Present(s->dev, NULL, NULL, NULL, NULL);

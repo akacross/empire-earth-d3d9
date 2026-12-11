@@ -44,7 +44,7 @@ void d9_unimpl(int code, void *self)
 static LONGLONG g_qpf, g_win_start, g_last_frame;
 static LONGLONG g_pt[P_NCAT]; static uint32_t g_pn[P_NCAT]; static uint64_t g_pa[P_NCAT];
 static uint32_t g_frames, g_windows;
-static const char *const PNAME[P_NCAT] = {"upload", "cpublit", "gpublit", "lockback", "dcback", "text", "present", "fill", "model"};
+static const char *const PNAME[P_NCAT] = {"upload", "cpublit", "gpublit", "lockback", "dcback", "text", "present", "fill", "model", "clear", "zclear"};
 
 LONGLONG prof_now(void) { LARGE_INTEGER t; QueryPerformanceCounter(&t); return t.QuadPart; }
 void prof_add(int cat, LONGLONG t0, uint32_t amount)
