@@ -207,4 +207,5 @@ void input_move(LONG dx, LONG dy)
 int input_busy(void) { return p_dx || p_dy; }
 void input_set_pos(LONG x, LONG y) { cur_x = x; cur_y = y; }
 void input_button(int i, int down) { if (i >= 0 && i < 3) btn[i] = down; }
-void input_key(int dik, int down) { if (dik >= 0 && dik < 256) key_down[dik] = down; }
+int sdlin_key_dik(int dik, int down);
+void input_key(int dik, int down) { if (sdlin_key_dik(dik, down)) return; if (dik >= 0 && dik < 256) key_down[dik] = down; }

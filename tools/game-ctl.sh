@@ -3,7 +3,7 @@
 #
 #   tools/game-ctl.sh DIR 'click 958 375' 'wait 1500' 'shot menu2'
 #
-# One argument per command line: click X Y | rclick X Y | move X Y | key VK | wait MS | shot NAME
+# One argument per command line: click X Y | rclick X Y | move X Y | key DIK | char CODE | wait MS | shot NAME
 # (back-buffer pixels; VK as a number, e.g. 0x0d for Enter). "shot NAME" writes DIR/NAME.png.
 # Returns once the game has taken the commands and any shots are written (gives up after 60 s).
 set -euo pipefail

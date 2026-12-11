@@ -16,6 +16,7 @@ extern const SdlBackend sdl3_backend, sdl2_backend;
 
 /* event sinks, called from pump() */
 void sdlin_ev_key(int sdl_scancode, int down);
+int sdlin_key_dik(int dik, int down);             /* D9R_CTL key injection */
 void sdlin_ev_motion(float x, float y, float dx, float dy);
 void sdlin_ev_button(int sdl_button, int down);
 void sdlin_ev_wheel(float dy);

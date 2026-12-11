@@ -132,6 +132,16 @@ void sdlin_ev_key(int sc, int down)
     if (g_kbd.acquired && !g_kbd.real) q_push(&g_kbd.q, (DWORD)k, g_keys[k]);
 }
 
+/* D9R_CTL "key DIK": a key press on the SDL keyboard stand-in; returns 0 when that isn't the game's keyboard */
+int sdlin_key_dik(int k, int down)
+{
+    if (k <= 0 || k > 255 || !g_kbd.acquired || g_kbd.real) return 0;
+    if (!!g_keys[k] == !!down) return 1;
+    g_keys[k] = down ? 0x80 : 0;
+    q_push(&g_kbd.q, (DWORD)k, g_keys[k]);
+    return 1;
+}
+
 /* D9R_CTL posts window messages along with its synthetic clicks; SDL would read them as real mouse input at
  * window (not game) coordinates and press the button a second time, so its mouse events are dropped meanwhile */
 static volatile DWORD g_synth_until;

@@ -587,6 +587,7 @@ void ctl_hook(DevState *s)
         }
         else if (!strcmp(cmd, "key")) { input_key(a, 1); snprintf(follow, sizeof follow, "__kup %d\n", a); resume = now + 150; }
         else if (!strcmp(cmd, "__kup")) { input_key(a, 0); resume = now + 150; }
+        else if (!strcmp(cmd, "char")) { PostMessageA(s->hwnd, WM_CHAR, (WPARAM)a, 1); resume = now + 60; }   /* text fields */
         else if (!strcmp(cmd, "wait")) resume = now + (DWORD)a;
         else if (!strcmp(cmd, "probe")) { extern int g_probe; g_probe = 1; snprintf(follow, sizeof follow, "__probe_off\n"); resume = now + 1; }
         else if (!strcmp(cmd, "__probe_off")) { extern int g_probe; g_probe = 0; continue; }
