@@ -441,6 +441,7 @@ static int try_reset(Ras *r, unsigned long id)
     if (hr == D3DERR_DEVICELOST) return 0;
     if (hr != D3DERR_DEVICENOTRESET && hr != D3D_OK) return 0;
     ms_drop(s);
+    gamma_device_gone(); water_device_gone();     /* their DEFAULT-pool textures must go before Reset */
     if (s->back->d3dsurf) { IDirect3DSurface9_Release(s->back->d3dsurf); s->back->d3dsurf = NULL; }
     if (s->txt_tex) { IDirect3DTexture9_Release(s->txt_tex); s->txt_tex = NULL; s->txt_w = s->txt_h = 0; }
     surf_drop_rts();
@@ -592,6 +593,7 @@ void ctl_hook(DevState *s)
         else if (!strcmp(cmd, "key")) { input_key(a, 1); snprintf(follow, sizeof follow, "__kup %d\n", a); resume = now + 150; }
         else if (!strcmp(cmd, "__kup")) { input_key(a, 0); resume = now + 150; }
         else if (!strcmp(cmd, "msaa")) { g_msaa_want = (int)a; continue; }   /* test: switch MSAA without the menu */
+        else if (!strcmp(cmd, "water")) { g_opt_water = (int)a; d9log("ctl: water %d", g_opt_water); continue; }   /* test: water mode, not saved */
         else if (!strcmp(cmd, "ui")) { extern int uiopts_apply(void); uiopts_apply(); continue; }
         else if (!strcmp(cmd, "char")) { PostMessageA(s->hwnd, WM_CHAR, (WPARAM)a, 1); resume = now + 60; }   /* text fields */
         else if (!strcmp(cmd, "wait")) resume = now + (DWORD)a;

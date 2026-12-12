@@ -300,6 +300,9 @@ void opt_device_reset(void);
 void gamma_pre_present(DevState *s);
 void gamma_post_present(DevState *s);
 void gamma_device_gone(void);
+extern int g_opt_water;
+int water_draw(void *self, DevState *s, GEScreenRecord *rc, uint8_t *m, uint8_t *mats, uint32_t nmats, unsigned long id);
+void water_device_gone(void);
 void ms_gpu_(DevState *s);
 void ms_read_(DevState *s);
 static inline void ms_gpu(DevState *s) { if (s->ms_rt) ms_gpu_(s); }            /* before drawing */

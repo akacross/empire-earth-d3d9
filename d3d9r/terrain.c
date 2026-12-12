@@ -332,6 +332,18 @@ long TC SLOT(ras, 27)(void *self, uint8_t *m, unsigned long id, unsigned char al
     uint32_t n = mats ? (uint32_t)(P(m, 0x54) - mats) / 0x34 : 0;
     long rv = GE_OK;
     uint32_t polys = 0;
+    if (g_opt_water && n) {                       /* the enhanced water option (water.c); classic: below, as DX7 */
+        for (uint32_t i = 0; i < n; i++) {
+            uint8_t *e = mats + i * 0x34;
+            uint32_t np = ((uint32_t *)P(e, 0x1c))[-1] + ((uint32_t *)P(e, 0x2c))[-1];
+            rc->scene_polys += np; polys += np;
+        }
+        if (water_draw(self, s, rc, m, mats, n, id)) n = 0;
+        else for (uint32_t i = 0; i < n; i++) {   /* shaders unavailable: undo the count, draw classic */
+            uint8_t *e = mats + i * 0x34;
+            rc->scene_polys -= ((uint32_t *)P(e, 0x1c))[-1] + ((uint32_t *)P(e, 0x2c))[-1];
+        }
+    }
     for (uint32_t i = 0; i < n; i++) {
         uint8_t *e = mats + i * 0x34;
         uint32_t np = ((uint32_t *)P(e, 0x1c))[-1] + ((uint32_t *)P(e, 0x2c))[-1];

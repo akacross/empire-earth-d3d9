@@ -53,7 +53,7 @@ void opt_cap_wait(void)
     } else last = now;
 }
 
-void opt_device_reset(void) { g_af_applied = 0; gamma_device_gone(); }   /* a new device starts at DX7's state */
+void opt_device_reset(void) { g_af_applied = 0; gamma_device_gone(); water_device_gone(); }   /* a new device starts at DX7's state */
 
 /* ---- borderless */
 void d9_set_window_hold(HWND h, int cx, int cy, int fit);
