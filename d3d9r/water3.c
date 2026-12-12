@@ -86,6 +86,7 @@ typedef struct {
     DWORD rs[NRS], ts[2][NTS], ss[2][NSS];
     uint32_t v0, nv, i0, nprim;
     uint8_t world;
+    uint8_t ontop;                /* drawn with the viewport's depth range 0..0 (selection rings): not reflected */
     uint16_t lset;                /* lights in force when it was drawn (models only) */
 } Rec;
 typedef struct { D3DLIGHT9 l[8]; BOOL on[8]; } LSet;
@@ -93,7 +94,7 @@ typedef struct {
     Rec *r; uint32_t n, cap;
     Vtx *v; uint32_t nv, vcap;
     uint16_t *ix; uint32_t ni, icap;
-    uint32_t water_at; int has_main; D3DMATRIX vmain;
+    uint32_t water_at; int has_main, water_done; D3DMATRIX vmain;
     LSet *ls; uint32_t nls, lscap;
 } List;
 static List g_l[2];
@@ -105,7 +106,72 @@ static void list_clear(List *l)
 {
     for (uint32_t i = 0; i < l->n; i++)
         for (int k = 0; k < 2; k++) if (l->r[i].tex[k]) IDirect3DBaseTexture9_Release(l->r[i].tex[k]);
-    l->n = l->nv = l->ni = 0; l->water_at = 0; l->has_main = 0; l->nls = 0;
+    l->n = l->nv = l->ni = 0; l->water_at = 0; l->has_main = 0; l->water_done = 0; l->nls = 0;
+}
+
+/* On-top overlays (viewport depth 0..0: selection rings, health bars, area rings) drawn before the water would end
+ * up under it, seen only through the refraction. While the water is on screen they are held back, each with a
+ * captured copy of the whole device state, and drawn after it. */
+#define NDEFER 256
+typedef struct { IDirect3DStateBlock9 *sb; D3DPRIMITIVETYPE pt; uint32_t v0, nv, i0, ni, nprim; } Def;
+static Def g_def[NDEFER];
+static uint32_t g_ndef, g_nsb;
+static Vtx *g_dv; static uint32_t g_dnv, g_dvcap;
+static uint16_t *g_di; static uint32_t g_dni, g_dicap;
+static IDirect3DDevice9 *g_ddev;
+static int g_prev_water;                          /* the last frame drew Source water */
+static int grow(void **p, uint32_t *cap, uint32_t need, size_t sz);
+static IDirect3DStateBlock9 *X_sb(void);
+
+static void def_release(void)
+{
+    for (uint32_t i = 0; i < g_nsb; i++) if (g_def[i].sb) IDirect3DStateBlock9_Release(g_def[i].sb), g_def[i].sb = NULL;
+    g_nsb = g_ndef = 0; g_ddev = NULL;
+}
+
+/* 1 = held back: don't draw it now. nprim counts primitives of pt; ix may be NULL. */
+int wdefer(DevState *s, D3DPRIMITIVETYPE pt, const Vtx *v, UINT nv, const uint16_t *ix, UINT nprim)
+{
+    if (g_opt_water < 3 || !g_prev_water || !s->dev || !nv || !nprim) return 0;
+    List *l = &g_l[g_cur];
+    if (l->water_done || !l->has_main || g_ndef >= NDEFER) return 0;
+    D3DVIEWPORT9 vp;
+    if (FAILED(IDirect3DDevice9_GetViewport(s->dev, &vp)) || vp.MaxZ >= 0.01f) return 0;   /* DXVK keeps 0..0 as 0..0.001 */
+    if (g_ddev != s->dev) def_release();
+    uint32_t ni = ix ? (pt == D3DPT_LINELIST ? nprim * 2 : nprim * 3) : 0;
+    if (!grow((void **)&g_dv, &g_dvcap, g_dnv + nv, sizeof(Vtx)) || (ni && !grow((void **)&g_di, &g_dicap, g_dni + ni, 2))) return 0;
+    Def *f = &g_def[g_ndef];
+    if (g_ndef >= g_nsb) {
+        if (FAILED(IDirect3DDevice9_CreateStateBlock(s->dev, D3DSBT_ALL, &f->sb))) { f->sb = NULL; return 0; }
+        g_nsb = g_ndef + 1; g_ddev = s->dev;
+    } else IDirect3DStateBlock9_Capture(f->sb);
+    f->pt = pt; f->nprim = nprim;
+    f->v0 = g_dnv; f->nv = nv; memcpy(g_dv + g_dnv, v, nv * sizeof(Vtx)); g_dnv += nv;
+    f->ni = ni; f->i0 = g_dni; if (ni) { memcpy(g_di + g_dni, ix, ni * 2); g_dni += ni; }
+    g_ndef++;
+    return 1;
+}
+
+static void draw_deferred(IDirect3DDevice9 *d)    /* the held-back overlays, each in its own captured state */
+{
+    for (uint32_t i = 0; i < g_ndef; i++) {
+        Def *f = &g_def[i];
+        IDirect3DStateBlock9_Apply(f->sb);
+        if (f->ni) IDirect3DDevice9_DrawIndexedPrimitiveUP(d, f->pt, 0, f->nv, f->nprim, g_di + f->i0, D3DFMT_INDEX16, g_dv + f->v0, sizeof(Vtx));
+        else IDirect3DDevice9_DrawPrimitiveUP(d, f->pt, f->nprim, g_dv + f->v0, sizeof(Vtx));
+    }
+    g_ndef = 0; g_dnv = g_dni = 0;
+}
+
+/* the scene is ending and no water came after the held-back overlays: draw them now */
+void wrec_flush(DevState *s)
+{
+    if (!g_ndef) return;
+    if (g_l[g_cur].water_done || !s || !s->dev || s->dev != g_ddev || !X_sb()) { g_ndef = 0; g_dnv = g_dni = 0; return; }
+    ms_gpu(s);
+    IDirect3DStateBlock9_Capture(X_sb());
+    draw_deferred(s->dev);
+    IDirect3DStateBlock9_Apply(X_sb());
 }
 
 void wrec_main(GEScreenRecord *rc)                /* DrawTerrainMesh: the main camera's view for this frame */
@@ -147,11 +213,13 @@ void wrec_draw(DevState *s, int world, const Vtx *v, UINT nv, const uint16_t *ix
     if (g_w3trace == 2) {
         DWORD ab = 0, zw = 0; IDirect3DDevice9_GetRenderState(d, D3DRS_ALPHABLENDENABLE, &ab); IDirect3DDevice9_GetRenderState(d, D3DRS_ZWRITEENABLE, &zw);
         IDirect3DBaseTexture9 *t = NULL; IDirect3DDevice9_GetTexture(d, 0, &t);
-        d9log("trace: %s rec %u: %u verts %u prims blend %lu zwrite %lu tex %p", world == 2 ? "sky" : world ? "model" : "terrain", l->n, nv, nprim, ab, zw, (void *)t);
+        D3DVIEWPORT9 tv; IDirect3DDevice9_GetViewport(d, &tv);
+        d9log("trace: %s rec %u: %u verts %u prims blend %lu zwrite %lu tex %p%s", world == 2 ? "sky" : world ? "model" : "terrain", l->n, nv, nprim, ab, zw, (void *)t, tv.MaxZ < 0.01f ? " on top" : "");
         if (t) IDirect3DBaseTexture9_Release(t);
     }
     Rec *r = &l->r[l->n];
-    r->v = vw; r->world = (uint8_t)world; r->lset = 0xffff;
+    r->v = vw; r->world = (uint8_t)world; r->lset = 0xffff; r->ontop = 0;
+    if (world == 1) { D3DVIEWPORT9 vp; if (SUCCEEDED(IDirect3DDevice9_GetViewport(d, &vp)) && vp.MaxZ < 0.01f) r->ontop = 1;   /* DXVK keeps 0..0 as 0..0.001 */ }
     if (world) {                                  /* the engine sets lights per model: keep the set this one used */
         LSet cur; memset(&cur, 0, sizeof cur);
         for (DWORD k = 0; k < 8; k++)
@@ -178,6 +246,8 @@ void wrec_frame(void)                             /* ShowScene: this frame's lis
 {
     if (g_w3trace == 2) { g_w3trace = 0; d9log("trace: end of frame"); }
     else if (g_w3trace == 1) g_w3trace = 2;
+    g_ndef = 0; g_dnv = g_dni = 0;                /* wrec_flush ran at EndScene; nothing is left over */
+    g_prev_water = g_l[g_cur].water_done;
     if (g_opt_water < 3 && !g_l[0].n && !g_l[1].n) return;
     g_cur ^= 1;
     list_clear(&g_l[g_cur]);
@@ -188,9 +258,9 @@ void wrec_frame(void)                             /* ShowScene: this frame's lis
 static const char VS[] =
     "float4x4 VP : register(c0);\n"
     "float4 FOG : register(c4);\n"
-    "struct I { float4 p : POSITION; float4 c : COLOR0; float2 uv : TEXCOORD0; float2 w : TEXCOORD1; };\n"
-    "struct O { float4 p : POSITION; float4 c : COLOR0; float2 uv : TEXCOORD0; float2 w : TEXCOORD1; float3 cp : TEXCOORD2; float f : TEXCOORD3; };\n"
-    "O main(I i) { O o; o.p = mul(float4(i.p.xyz, 1), VP); o.c = i.c; o.uv = i.uv; o.w = i.w; o.cp = i.p.xyz;\n"
+    "struct I { float4 p : POSITION; float4 c : COLOR0; float2 uv : TEXCOORD0; float2 w : TEXCOORD1; float2 k : TEXCOORD2; };\n"
+    "struct O { float4 p : POSITION; float4 c : COLOR0; float2 uv : TEXCOORD0; float2 w : TEXCOORD1; float3 cp : TEXCOORD2; float f : TEXCOORD3; float2 k : TEXCOORD4; };\n"
+    "O main(I i) { O o; o.p = mul(float4(i.p.xyz, 1), VP); o.c = i.c; o.uv = i.uv; o.w = i.w; o.cp = i.p.xyz; o.k = i.k;\n"
     "  o.f = FOG.z > 0 ? saturate(1 - (i.p.y - FOG.x) * FOG.y) : 1; return o; }\n";
 static const char PS[] =
     "sampler sB : register(s0); sampler sF : register(s1); sampler sR : register(s2); sampler sD : register(s3); sampler sN : register(s4);\n"
@@ -200,7 +270,8 @@ static const char PS[] =
     "float4 SCR : register(c11);\n"  /* 1/w, 1/h, reflectance at normal incidence, refraction distortion */
     "float4 PRM : register(c12);\n"  /* tile scale, spec exponent, reflection distortion, absorption */
     "float4 FC : register(c13); float4 DM : register(c14);\n"   /* fog colour; depth scale, foam amount */
-    "float4 main(float4 c : COLOR0, float2 uv : TEXCOORD0, float2 w : TEXCOORD1, float3 cp : TEXCOORD2, float f : TEXCOORD3, float2 vp : VPOS) : COLOR {\n"
+    "float4 main(float4 c : COLOR0, float2 uv : TEXCOORD0, float2 w : TEXCOORD1, float3 cp : TEXCOORD2, float f : TEXCOORD3, float2 k : TEXCOORD4, float2 vp : VPOS) : COLOR {\n"
+    "  if (k.y > 0.5) return float4(0, 0, 0, c.a);\n"   /* the engine's darkness overlay (unexplored, fog of war): black over the water, as DX7 */
     "  float4 base = tex2D(sB, uv) * c;\n"
     "  float t = T.x;\n"
     "  float2 w1 = w * PRM.x + t * float2(0.021, 0.013);\n"
@@ -229,6 +300,7 @@ static const char PS[] =
     "  col += (pow(nh, PRM.y) * 1.0 + pow(nh, PRM.y * 0.12) * 0.08) * SUN.a * SUN.rgb;\n"
     "  float fm = saturate(1 - d0 * T.w) * saturate((N1.a + N2.a) - 0.75) * DM.y;\n"
     "  col = lerp(col, float3(0.92, 0.95, 0.97), saturate(fm));\n"
+    "  col *= saturate(k.x);\n"   /* the engine's shade: unexplored water stays black */
     "  col = lerp(FC.rgb, col, f);\n"
     "  if (DM.z == 1) return float4(refl, 1); if (DM.z == 2) return float4(tex2D(sF, s).rgb, 1); if (DM.z == 3) return float4(d0 / 16, -d0 / 16, 0, 1);\n"
     "  return float4(col, saturate(d0 * T.z));\n"
@@ -249,10 +321,12 @@ static struct {
     LARGE_INTEGER t0, f;
 } X;
 
+static IDirect3DStateBlock9 *X_sb(void) { return X.sb; }
 #define REL(p) do { if (p) { (p)->lpVtbl->Release(p); (p) = NULL; } } while (0)
 static void drop_targets(void) { REL(X.frame); REL(X.refl); REL(X.depth); REL(X.z); }
 void water3_gone(void)
 {
+    def_release();
     drop_targets(); REL(X.vs); REL(X.dvs); REL(X.ps); REL(X.dps); REL(X.nmap); REL(X.sb);
     list_clear(&g_l[0]); list_clear(&g_l[1]);
     X.dev = NULL; X.failed = 0;
@@ -467,7 +541,7 @@ static void replay_refl(IDirect3DDevice9 *d, const D3DMATRIX *R, const D3DMATRIX
         uint32_t i0 = pass ? l->water_at : 0;
         for (uint32_t i = i0; i < l->n; i++) {
             const Rec *r = &l->r[i];
-            if (r->world == 2 || (pass && !r->world)) continue;
+            if (r->world >= 2 || (pass && !r->world) || r->ontop) continue;
             D3DMATRIX v;
             mat_mul(&v, r->world ? vnow : &r->v, R);
             IDirect3DDevice9_SetTransform(d, D3DTS_WORLD, &r->w);
@@ -512,8 +586,9 @@ static void replay_depth(IDirect3DDevice9 *d, const D3DMATRIX *VP, const float p
     for (uint32_t i = 0; i < l->n; i++) if (!l->r[i].world) draw_rec(d, l, &l->r[i]);
 }
 
-typedef struct { float x, y, z; DWORD color; float u, v, wx, wy; } WVtx;
-#define WFVF (D3DFVF_XYZ | D3DFVF_DIFFUSE | D3DFVF_TEX2)
+typedef struct { float x, y, z; DWORD color; float u, v, wx, wy, sh, ov; } WVtx;   /* sh: the engine's shade; ov: a darkness overlay */
+#define WFVF (D3DFVF_XYZ | D3DFVF_DIFFUSE | D3DFVF_TEX3)
+static double g_sh_sum; static float g_sh_min = 9, g_sh_max; static unsigned g_sh_n, g_ov_n;
 #define WBATCH 2400
 static WVtx g_wb[WBATCH];
 
@@ -555,6 +630,9 @@ static void water_list(DevState *s, uint8_t *m, uint8_t *list, const float *up, 
                 ptrdiff_t off = V - base;
                 if (off >= 0 && off < 101 * 0xfc8) { o->wx = col0 + (float)(off / 0xfc8); o->wy = row0 + (float)((off % 0xfc8) / 0x28); }
                 else { o->wx = o->x * 0.05f; o->wy = o->z * 0.05f; }
+                o->sh = shade[i]; o->ov = *(float *)((uint8_t *)T + 0xc + i * 4) >= 0 ? 0.0f : 1.0f;
+                if (o->ov == 0) { g_sh_sum += shade[i]; g_sh_n++; if (shade[i] < g_sh_min) g_sh_min = shade[i]; if (shade[i] > g_sh_max) g_sh_max = shade[i]; }
+                else g_ov_n++;
             }
             continue;
         }
@@ -593,7 +671,7 @@ int water3_draw(void *self, DevState *s, GEScreenRecord *rc, uint8_t *m, uint8_t
     LARGE_INTEGER q0; QueryPerformanceCounter(&q0);
     IDirect3DDevice9 *d = s->dev;
     List *l = &g_l[g_cur];
-    l->water_at = l->n;
+    l->water_at = l->n; l->water_done = 1;
     if (g_w3trace == 2) d9log("trace: water at rec %u", l->n);
     const void *cam_xform = (const uint8_t *)rc->viewport + 0xf0;
     /* world axes in (pre-swap) camera space */
@@ -730,6 +808,7 @@ int water3_draw(void *self, DevState *s, GEScreenRecord *rc, uint8_t *m, uint8_t
     }
     /* back to the engine's state; stage 0 as the texture cache believes it is */
     IDirect3DStateBlock9_Apply(X.sb);
+    if (g_ndef) { draw_deferred(d); IDirect3DStateBlock9_Apply(X.sb); }   /* held-back overlays, on top of the water */
     if (lasttex) settex(self, lasttex, id);
     LARGE_INTEGER q1; QueryPerformanceCounter(&q1);
     g_w3_ticks += q1.QuadPart - q0.QuadPart; g_w3_n++;
@@ -738,6 +817,8 @@ int water3_draw(void *self, DevState *s, GEScreenRecord *rc, uint8_t *m, uint8_t
               h, U[0], U[1], U[2], g_nrefl, g_nprev, g_nsky, l->nv, g_l[g_cur ^ 1].nv,
               (double)g_w3_ticks * 1000.0 / (double)X.f.QuadPart / g_w3_n);
         g_w3_ticks = 0; g_w3_n = 0;
+        d9log("water3: shade %.3f..%.3f avg %.3f over %u vertices, %u overlay vertices", g_sh_n ? g_sh_min : 0, g_sh_max, g_sh_n ? g_sh_sum / g_sh_n : 0, g_sh_n, g_ov_n);
+        g_sh_sum = 0; g_sh_min = 9; g_sh_max = 0; g_sh_n = g_ov_n = 0;
     }
     return 1;
 }

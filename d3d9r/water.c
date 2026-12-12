@@ -29,9 +29,9 @@ typedef HRESULT (WINAPI *D3DCompile_t)(const void *, SIZE_T, const char *, const
 static const char VS[] =
     "float4x4 VP : register(c0);\n"
     "float4 FOG : register(c4);\n"               /* start, 1/(end-start), on */
-    "struct I { float4 p : POSITION; float4 c : COLOR0; float2 uv : TEXCOORD0; float2 w : TEXCOORD1; };\n"
-    "struct O { float4 p : POSITION; float4 c : COLOR0; float2 uv : TEXCOORD0; float2 w : TEXCOORD1; float3 cp : TEXCOORD2; float4 sp : TEXCOORD3; float f : FOG; };\n"
-    "O main(I i) { O o; o.p = mul(float4(i.p.xyz, 1), VP); o.c = i.c; o.uv = i.uv; o.w = i.w; o.cp = i.p.xyz; o.sp = o.p;\n"
+    "struct I { float4 p : POSITION; float4 c : COLOR0; float2 uv : TEXCOORD0; float2 w : TEXCOORD1; float2 k : TEXCOORD2; };\n"
+    "struct O { float4 p : POSITION; float4 c : COLOR0; float2 uv : TEXCOORD0; float2 w : TEXCOORD1; float3 cp : TEXCOORD2; float4 sp : TEXCOORD3; float2 k : TEXCOORD4; float f : FOG; };\n"
+    "O main(I i) { O o; o.p = mul(float4(i.p.xyz, 1), VP); o.c = i.c; o.uv = i.uv; o.w = i.w; o.cp = i.p.xyz; o.sp = o.p; o.k = i.k;\n"
     "  o.f = FOG.z > 0 ? saturate(1 - (i.p.y - FOG.x) * FOG.y) : 1; return o; }\n";
 static const char PS[] =
     "sampler s0 : register(s0); sampler s1 : register(s1);\n"
@@ -39,7 +39,8 @@ static const char PS[] =
     "float4 T : register(c4);\n"                 /* time, reflections on, reflect distance, strength */
     "float4 UP : register(c5); float4 AX : register(c6); float4 AY : register(c7);\n"   /* world axes in camera space */
     "float4 L : register(c8); float4 SKY : register(c9); float4 SUN : register(c10);\n"
-    "float4 main(float4 c : COLOR0, float2 uv : TEXCOORD0, float2 w : TEXCOORD1, float3 cp : TEXCOORD2, float4 sp : TEXCOORD3) : COLOR {\n"
+    "float4 main(float4 c : COLOR0, float2 uv : TEXCOORD0, float2 w : TEXCOORD1, float3 cp : TEXCOORD2, float4 sp : TEXCOORD3, float2 k : TEXCOORD4) : COLOR {\n"
+    "  if (k.y > 0.5) return float4(0, 0, 0, c.a);\n"   /* the engine's darkness overlay (unexplored, fog of war): black, as DX7 */
     "  float4 base = tex2D(s0, uv) * c;\n"
     "  float t = T.x;\n"
     "  float2 d = 0.020 * cos(w * float2(4.3, 3.7) + t * float2(1.3, 1.1)) * float2(4.3, 3.7)\n"
@@ -61,7 +62,8 @@ static const char PS[] =
     "  }\n"
     "  float3 h = normalize(L.xyz + v);\n"
     "  float spec = pow(saturate(dot(n, h)), 220) * SUN.a;\n"
-    "  float3 col = lerp(base.rgb, refl, fr * T.w) + spec * SUN.rgb;\n"
+    "  float sh = saturate(k.x);\n"   /* the engine's shade (already in base): unexplored water stays black */
+    "  float3 col = lerp(base.rgb, refl * sh, fr * T.w) + spec * sh * SUN.rgb;\n"
     "  return float4(col, base.a);\n"
     "}\n";
 
@@ -140,8 +142,8 @@ static void grab_frame(DevState *s)
     static int bad; if (FAILED(hr) && !bad++) d9log("water: frame copy failed %08lx", hr);
 }
 
-typedef struct { float x, y, z; DWORD color; float u, v, wx, wy; } WVtx;
-#define WFVF (D3DFVF_XYZ | D3DFVF_DIFFUSE | D3DFVF_TEX2)
+typedef struct { float x, y, z; DWORD color; float u, v, wx, wy, sh, ov; } WVtx;   /* sh: the engine's shade; ov: a darkness overlay */
+#define WFVF (D3DFVF_XYZ | D3DFVF_DIFFUSE | D3DFVF_TEX3)
 #define WBATCH 2400
 static WVtx g_wb[WBATCH];
 
@@ -179,6 +181,7 @@ static void draw_list(DevState *s, uint8_t *m, uint8_t *list)
                 ptrdiff_t off = V - base;
                 if (off >= 0 && off < 101 * 0xfc8) { o->wx = col0 + (float)(off / 0xfc8); o->wy = row0 + (float)((off % 0xfc8) / 0x28); }
                 else { o->wx = o->x * 0.05f; o->wy = o->z * 0.05f; }
+                o->sh = shade[i]; o->ov = *(float *)((uint8_t *)T + 0xc + i * 4) >= 0 ? 0.0f : 1.0f;
             }
             continue;
         }

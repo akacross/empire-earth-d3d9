@@ -76,7 +76,7 @@ long TC SLOT(ras, 22)(void *self, ge_vector *pts, void *tex, float v, unsigned l
         if (v > -1.0f) { if (v > 1.0f) v -= floorf(v); }
         else v = ceilf(v) - v;
     }
-    if (o) IDirect3DDevice9_DrawPrimitiveUP(s->dev, D3DPT_LINELIST, o / 2, g_v, sizeof(Vtx));
+    if (o && !wdefer(s, D3DPT_LINELIST, g_v, o, NULL, o / 2)) IDirect3DDevice9_DrawPrimitiveUP(s->dev, D3DPT_LINELIST, o / 2, g_v, sizeof(Vtx));
     if (g_logged[0] < 3) { g_logged[0]++; d9log("Draw3DLine: %u points, tex %p", n, tex); }
     return GE_OK;
 }
@@ -115,7 +115,7 @@ long TC SLOT(ras, 23)(void *self, uint8_t *m, ge_vector *segs, void *tex, float 
         grid_point(m, x0, y0, p, cam); g_v[o++] = vtx(p, 0xffff0000, 0, v);
         grid_point(m, x1, y1, p, cam); g_v[o++] = vtx(p, 0xffff0000, 0, v + 1.0f);
     }
-    if (o) IDirect3DDevice9_DrawPrimitiveUP(s->dev, D3DPT_LINELIST, o / 2, g_v, sizeof(Vtx));
+    if (o && !wdefer(s, D3DPT_LINELIST, g_v, o, NULL, o / 2)) IDirect3DDevice9_DrawPrimitiveUP(s->dev, D3DPT_LINELIST, o / 2, g_v, sizeof(Vtx));
     if (g_logged[1] < 5) { g_logged[1]++; d9log("DrawGridLines: %u segments, %u drawn, tex %p, v %.2f", n, o / 2, tex, v); }
     return GE_OK;
 }

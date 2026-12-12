@@ -309,6 +309,8 @@ void water3_ctl(const char *key, int v);
 void wrec_main(GEScreenRecord *rc);
 void wrec_draw(DevState *s, int world, const Vtx *v, UINT nv, const uint16_t *ix, UINT nprim);
 void wrec_frame(void);
+void wrec_flush(DevState *s);
+int wdefer(DevState *s, D3DPRIMITIVETYPE pt, const Vtx *v, UINT nv, const uint16_t *ix, UINT nprim);
 extern int g_wrec_terrain;
 extern int g_wsky;                  /* inside DrawSky (model.c) */
 extern int g_w3hide;                /* test: record models without drawing them */

@@ -343,4 +343,16 @@ Screenshots: `re-work/shots/w4d/source.png` (final), `w4d/d1.png` (the reflectio
   `ctl w3_hide 1`, which records models and polygon arrays but doesn't draw them, so only their reflection shows:
   with the hidden models, mirrored grey puffs follow the gun smoke; before the fix none appeared. No cost at
   144 fps. `ctl w3_trace 1` logs one frame's 3D draws in order.
+- On-top overlays. The world render draws selection rings, health bars and area rings before the water, with the
+  viewport depth range 0..0 so they always pass the depth test (DXVK stores 0..0 as 0..0.001). Classic water is
+  see-through, so they show through it; Source water is opaque and covered them, leaving only a wavy red copy in
+  the refraction (seen in the editor test battle with ships selected). While the last frame drew Source water,
+  each such draw (model, 2D quad, 2D or 3D line) is now held back with a captured D3DSBT_ALL state block and drawn
+  right after the water, or at the end of the scene if no water came. They aren't reflected. Difference left: a
+  held-back ring is drawn after the ships, so it crosses a hull where DX7's ring went under it.
+- Unexplored water. The engine darkens terrain by its shade (vertex colour = material x shade; shade is 1.0 on all
+  visible water, 0 in unexplored areas). Shader and Source water added the sky or screen reflection and sun glints
+  on top regardless, so unexplored sea showed grey speckles (Shader) or full mottled water (Source). Both shaders
+  now get the shade and an overlay flag per vertex and scale the reflection and glints by it, so unexplored water
+  is black as in Classic. Visible water is unchanged.
 - Records drawn before the first terrain of a frame have no main view and are skipped.

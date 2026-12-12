@@ -336,7 +336,9 @@ void TC SLOT(ras, 62)(void *self, const uint8_t *vp, unsigned long id)   /* SetV
     static float lzn = -1, lzf = -1; static int nlog;
     if ((zn != lzn || zf != lzf) && nlog < 8) { nlog++; d9log("SetViewport: z range %.2f..%.2f", zn, zf); lzn = zn; lzf = zf; }
     D3DVIEWPORT9 v = { (DWORD)x, (DWORD)y, (DWORD)w, (DWORD)h, zn, zf };
-    IDirect3DDevice9_SetViewport(s->dev, &v);
+    HRESULT vhr = IDirect3DDevice9_SetViewport(s->dev, &v);
+    { extern int g_w3trace; if (g_w3trace == 2) { D3DVIEWPORT9 g; IDirect3DDevice9_GetViewport(s->dev, &g);
+        d9log("trace: viewport z %.2f..%.2f hr %08lx, device has %.4f..%.4f", zn, zf, vhr, g.MinZ, g.MaxZ); } }
 }
 
 void TC SLOT(ras, 77)(void *self, Surf *surf, unsigned long id)          /* SetRenderTarget */
@@ -660,6 +662,7 @@ long TC SLOT(ras, 66)(void *self, unsigned long id)                      /* Show
         }
     }
     if (!s->dev) return GE_LOST;
+    if (s->in_scene) wrec_flush(s);
     if (s->in_scene) { IDirect3DDevice9_EndScene(s->dev); s->in_scene = 0; }
     wrec_frame();
     shot_hook(s);
@@ -928,6 +931,7 @@ static void draw_tris(DevState *s, const uint16_t *idx, UINT nidx, const Vtx *v,
         if (SUCCEEDED(IDirect3DDevice9_BeginScene(s->dev))) s->in_scene = 1;
     }
     IDirect3DDevice9_SetFVF(s->dev, VTX_FVF);
+    if (wdefer(s, D3DPT_TRIANGLELIST, v, nv, idx, nidx / 3)) return;   /* Source water: an on-top overlay, after the water */
     ms_gpu(s);
     IDirect3DDevice9_DrawIndexedPrimitiveUP(s->dev, D3DPT_TRIANGLELIST, 0, nv, nidx / 3, idx, D3DFMT_INDEX16, v, sizeof(Vtx));
 }
@@ -1091,8 +1095,10 @@ long TC SLOT(ras, 20)(void *self, uint8_t *lines, unsigned long n, unsigned long
     }
     if (!s->in_scene && SUCCEEDED(IDirect3DDevice9_BeginScene(s->dev))) s->in_scene = 1;
     IDirect3DDevice9_SetFVF(s->dev, VTX_FVF);
-    ms_gpu(s);
-    IDirect3DDevice9_DrawPrimitiveUP(s->dev, D3DPT_LINELIST, n, v, sizeof(Vtx));
+    if (!wdefer(s, D3DPT_LINELIST, v, n * 2, NULL, n)) {
+        ms_gpu(s);
+        IDirect3DDevice9_DrawPrimitiveUP(s->dev, D3DPT_LINELIST, n, v, sizeof(Vtx));
+    }
     if (v != stackbuf) free(v);
     LeaveCriticalSection(&R->cs);
     return GE_OK;
