@@ -76,6 +76,12 @@ static void set3d(Ras *r, unsigned long id)
     s->mode2d = 0; s->mode3d = 1;
 }
 void ras_set3d(Ras *r, unsigned long id) { set3d(r, id); }
+void ras_camview(GEScreenRecord *rc, D3DMATRIX *v)   /* the VIEW set3d loads (water3.c) */
+{
+    GEXform m = {{1, 0, 0, 0, 0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 1}}, out = {{0}};
+    E.Xform_Apply(&m, rc->viewport + 0xf0, &out);
+    xpose(v, out.m);
+}
 void ras_set2d(Ras *r, unsigned long id) { set2d(r, id); }
 
 /* ---------------------------------------------------------------- rasterizer setup */
@@ -593,6 +599,7 @@ void ctl_hook(DevState *s)
         else if (!strcmp(cmd, "key")) { input_key(a, 1); snprintf(follow, sizeof follow, "__kup %d\n", a); resume = now + 150; }
         else if (!strcmp(cmd, "__kup")) { input_key(a, 0); resume = now + 150; }
         else if (!strcmp(cmd, "msaa")) { g_msaa_want = (int)a; continue; }   /* test: switch MSAA without the menu */
+        else if (!strncmp(cmd, "w3", 2) && cmd[2] == '_') { water3_ctl(cmd + 3, (int)a); continue; }
         else if (!strcmp(cmd, "water")) { g_opt_water = (int)a; d9log("ctl: water %d", g_opt_water); continue; }   /* test: water mode, not saved */
         else if (!strcmp(cmd, "ui")) { extern int uiopts_apply(void); uiopts_apply(); continue; }
         else if (!strcmp(cmd, "char")) { PostMessageA(s->hwnd, WM_CHAR, (WPARAM)a, 1); resume = now + 60; }   /* text fields */
@@ -654,6 +661,7 @@ long TC SLOT(ras, 66)(void *self, unsigned long id)                      /* Show
     }
     if (!s->dev) return GE_LOST;
     if (s->in_scene) { IDirect3DDevice9_EndScene(s->dev); s->in_scene = 0; }
+    wrec_frame();
     shot_hook(s);
     ctl_hook(s);
     LONGLONG t0 = prof_now();

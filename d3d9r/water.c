@@ -77,6 +77,7 @@ void water_device_gone(void)
     if (W.ps) IDirect3DPixelShader9_Release(W.ps);
     if (W.frame) IDirect3DTexture9_Release(W.frame);
     W.vs = NULL; W.ps = NULL; W.frame = NULL; W.dev = NULL; W.failed = 0;
+    water3_gone();
 }
 
 static void *compile(D3DCompile_t comp, const char *src, const char *prof)
@@ -199,6 +200,7 @@ int water_draw(void *self, DevState *s, GEScreenRecord *rc, uint8_t *m, uint8_t 
 {
     const void *cam_xform = (const uint8_t *)rc->viewport + 0xf0;   /* the camera transform TransformToCamera used */
     void (TC *settex)(void *, void *, unsigned long) = (void (TC *)(void *, void *, unsigned long))(*(void ***)self)[61];
+    if (g_opt_water >= 3) return water3_draw(self, s, rc, m, mats, nmats, id);
     if (!make(s)) return 0;
     IDirect3DDevice9 *d = s->dev;
     if (g_opt_water >= 2) grab_frame(s);

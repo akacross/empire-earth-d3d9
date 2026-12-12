@@ -303,6 +303,13 @@ void gamma_device_gone(void);
 extern int g_opt_water;
 int water_draw(void *self, DevState *s, GEScreenRecord *rc, uint8_t *m, uint8_t *mats, uint32_t nmats, unsigned long id);
 void water_device_gone(void);
+int water3_draw(void *self, DevState *s, GEScreenRecord *rc, uint8_t *m, uint8_t *mats, uint32_t nmats, unsigned long id);
+void water3_gone(void);
+void water3_ctl(const char *key, int v);
+void wrec_main(GEScreenRecord *rc);
+void wrec_draw(DevState *s, int world, const Vtx *v, UINT nv, const uint16_t *ix, UINT nprim);
+void wrec_frame(void);
+extern int g_wrec_terrain;
 void ms_gpu_(DevState *s);
 void ms_read_(DevState *s);
 static inline void ms_gpu(DevState *s) { if (s->ms_rt) ms_gpu_(s); }            /* before drawing */

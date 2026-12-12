@@ -292,6 +292,7 @@ long TC SLOT(ras, 80)(void *self, void *vp, uint8_t *list, unsigned long id)
             continue;
         }
         if (n) {
+            if (g_opt_water >= 3 && g_wrec_terrain) wrec_draw(s, 0, g_vb, n, NULL, n / 3);
             ms_gpu(s);
             hr = IDirect3DDevice9_DrawPrimitiveUP(s->dev, D3DPT_TRIANGLELIST, n / 3, g_vb, sizeof(Vtx));
             n = 0;
@@ -375,6 +376,7 @@ long TC SLOT(ras, 14)(void *self, uint8_t *m, unsigned long id, unsigned char al
 
     terrain_xforms(s, rc, alt_proj);
     IDirect3DDevice9_SetFVF(s->dev, VTX_FVF);
+    if (g_opt_water >= 3) { wrec_main(rc); g_wrec_terrain = 1; }
 
     uint8_t *mats = P(m, 0x14);
     uint32_t nmats = mats ? (uint32_t)(P(m, 0x18) - mats) / 0x34 : 0;
@@ -409,6 +411,7 @@ long TC SLOT(ras, 14)(void *self, uint8_t *m, unsigned long id, unsigned char al
             }
         }
     }
+    g_wrec_terrain = 0;
     if (g_terrain_logged < 3) {
         g_terrain_logged++;
         d9log("terrain: %u materials, %d drawn, %u layers, window %ux%u at %u,%u", nmats, ntex, layers,
