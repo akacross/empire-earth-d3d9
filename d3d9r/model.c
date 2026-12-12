@@ -186,6 +186,7 @@ long TC SLOT(ras, 75)(void *self, uint8_t *m, unsigned long id, float lod_scale,
             }
             IDirect3DDevice9_SetFVF(s->dev, VTX_FVF);
             if (g_opt_water >= 3) wrec_draw(s, g_wsky ? 2 : 1, v, U(mat, 0x38), pa->idx + p0 * 3, np);
+            if (g_w3hide && !g_wsky) continue;
             ms_gpu(s);
             HRESULT hr = IDirect3DDevice9_DrawIndexedPrimitiveUP(s->dev, D3DPT_TRIANGLELIST, 0, U(mat, 0x38), np,
                                                                  pa->idx + p0 * 3, D3DFMT_INDEX16, v, sizeof(Vtx));

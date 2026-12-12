@@ -35,6 +35,7 @@ typedef HRESULT (WINAPI *D3DCompile_t)(const void *, SIZE_T, const char *, const
 /* ---- tuning (settings.ini [video]) */
 static struct { int res, wave, spec, refl, depth, foam, refr, tile, dbg, unlit, nosky; } K = {2, 100, 100, 100, 100, 100, 100, 100, 0, 0, 0};
 int g_w3trace;                                    /* ctl w3_trace 1: log the next frame's 3D draws in order */
+int g_w3hide;                                     /* ctl w3_hide 1: record models but don't draw them (test: the reflection alone) */
 static int g_k_loaded;
 static void load_k(void)
 {
@@ -58,7 +59,8 @@ void water3_ctl(const char *key, int v)
     else if (!strcmp(key, "tile")) K.tile = v; else if (!strcmp(key, "dbg")) K.dbg = v;
     else if (!strcmp(key, "unlit")) K.unlit = v;
     else if (!strcmp(key, "nosky")) K.nosky = v;
-    else if (!strcmp(key, "trace")) g_w3trace = v ? 1 : 0;  /* test: the flat sky colour only, as before */  /* test: the replay without lights, as before */
+    else if (!strcmp(key, "trace")) g_w3trace = v ? 1 : 0;
+    else if (!strcmp(key, "hide")) g_w3hide = v;
     d9log("water3: %s %d", key, v);
 }
 
