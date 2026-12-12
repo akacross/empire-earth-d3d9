@@ -95,7 +95,10 @@ void d7_tss(DevState *s, DWORD stage, DWORD t, DWORD v)
     case 15: samp(s, stage, D3DSAMP_BORDERCOLOR, v); return;
     case 16: samp(s, stage, D3DSAMP_MAGFILTER, mag7to9(v)); return;
     case 17:
-        samp(s, stage, D3DSAMP_MINFILTER, min7to9(v));   /* DX7 never sets MAXANISOTROPY: it stays 1 */
+    {   DWORD m = min7to9(v);
+        opt_minfilter(s, stage, v, &m);           /* the anisotropy option; off: DX7's mapping */
+        samp(s, stage, D3DSAMP_MINFILTER, m);     /* DX7 never sets MAXANISOTROPY: it stays 1 */
+    }
         return;
     case 18: samp(s, stage, D3DSAMP_MIPFILTER, v ? v - 1 : 0); return;
     case 19: samp(s, stage, D3DSAMP_MIPMAPLODBIAS, v); return;

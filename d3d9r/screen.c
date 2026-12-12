@@ -170,6 +170,8 @@ static WNDPROC g_game_proc;
  * a few times on a timer; the window is shrunk (aspect kept) and its top left where the WM put it. */
 #define D9_FIT_TIMER 0xD9F1
 static int g_want_cx, g_want_cy;              /* the test window's outer size */
+/* the borderless option (opts.c) resizes the test window: the size it holds the window to follows; 0 stops the fit timer */
+void d9_set_window_hold(HWND h, int cx, int cy, int fit) { g_want_cx = cx; g_want_cy = cy; if (!fit) KillTimer(h, D9_FIT_TIMER); }
 static void d9_fit_check(HWND h)
 {
     static int ticks;

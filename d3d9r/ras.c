@@ -173,6 +173,7 @@ static long create_dev(Ras *r, unsigned long id, Screen *sc, int zbuf, int vsync
                                      &pp, &s->dev);
     if (FAILED(hr)) { d9log("CreateDevice failed %08lx", hr); s->dev = NULL; return GE_FAIL; }
     d9log("device %p created", (void *)s->dev);
+    opt_device_reset();
     d7compat_device(r, id);
     return GE_OK;
 }
@@ -657,8 +658,10 @@ long TC SLOT(ras, 66)(void *self, unsigned long id)                      /* Show
     { extern void uiopts_frame(void); uiopts_frame(); }
     EnterCriticalSection(&R->cs);
     ms_read(s);
+    opt_cap_wait();
     HRESULT hr = IDirect3DDevice9_Present(s->dev, NULL, NULL, NULL, NULL);
     ms_frame(s);
+    opt_frame(s);
     s->frame_open = 0;
     s->last_present = GetTickCount();
     LeaveCriticalSection(&R->cs);
