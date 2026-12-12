@@ -239,3 +239,89 @@ Screenshots:
 - `re-work/shots/wab-d9/__wait/settings.png`: the Water box.
 
 Ships on the water look the same in every mode, because they are drawn after it.
+
+## Water 3: Source-style (`d3d9r/water3.c`)
+
+`water=3` ("Water: Source" in the menu). Modes 0–2 are unchanged. Classic runs none of this: every new hook is
+behind `g_opt_water >= 3`.
+
+### How the camera is recovered
+
+There is no XYZRHW: the renderer sets every 3D transform itself.
+- **Terrain and water** come in already in camera space. TransformToCamera applies the viewport's camera
+  transform at +0xf0, and they are drawn with VIEW = the y/z swap.
+- **Models** come in world space, with WORLD = their GEModel transform and VIEW = camera transform × swap. That is
+  `set3d`, exposed as `ras_camview`.
+
+So every 3D draw is `p·W·V·P` with a V we know. The water plane in view space:
+- the normal n is world up (`Xform_ApplyPt` on the camera transform, swapped);
+- the height h is the mean of the drawn water vertices along n.
+
+That gives the reflection `R = I − 2nnᵀ`, translation `2hn`, and V' = V·R. Lengyel's oblique near plane on the
+water plane clips anything below the water. The cull mode is swapped.
+
+### The replay list
+
+- `model.c` and DrawTerrainMaterial record each draw when water=3:
+  - vertices and indices (copied)
+  - WORLD and VIEW
+  - stage 0/1 textures (AddRef'd), stage and sampler states
+  - the material and about 28 render states
+- Only main-camera draws are kept: terrain, and models whose VIEW equals `ras_camview`. The HUD portrait and the
+  sky use other views.
+- The engine draws water after terrain and before most models. The mirrored replay therefore uses this frame's
+  draws so far, plus the previous frame's models drawn after its water. Those reuse their world transforms under
+  this frame's camera.
+- The lists swap at ShowScene.
+
+### Passes at DrawWater
+
+1. Copy the frame so far (the refraction source).
+2. Mirrored replay into the reflection target. Fog and lighting are off for models in it: the engine's lights
+   came out black when mirrored.
+3. Terrain replay with a small vs/ps writing depth below the water plane into R32F (water thickness).
+4. The water itself (ps_3_0):
+   - three scrolling samples of a 256² tiling normal map, generated at startup from integer-frequency waves (alpha
+     is foam noise), with world-grid UVs;
+   - refraction distorted by the normals and kept to underwater pixels;
+   - Beer-Lambert absorption toward a deep colour taken from the game's water hue;
+   - Schlick Fresnel toward the reflection;
+   - a sharp sun specular plus a broad sheen;
+   - shoreline foam and a soft shore edge from the thickness;
+   - the game's fog.
+
+Device state is saved and restored with a state block, and the stage-0 texture is rebound through the engine's
+cache. The targets are DEFAULT pool and released on reset, through `water_device_gone` → `water3_gone`. The frame
+copy resolves `ms_rt` under MSAA; the extra targets are single-sample.
+
+### Tuning (settings.ini [video])
+
+| Key | Meaning |
+|---|---|
+| `water_reflect_res` | Target size divisor: 1 = full, 2 = half (default) |
+| `water_wave` | Wave strength |
+| `water_specular` | Sun highlight |
+| `water_reflect` | Reflectance |
+| `water_refract` | Refraction distortion |
+| `water_depth` | Absorption |
+| `water_foam` | Shore foam |
+| `water_tile` | Wave size |
+
+All except `water_reflect_res` are % of the default (100). At run time: `ctl w3_wave N`, `w3_spec`, `w3_refl`,
+`w3_refr`, `w3_depth`, `w3_foam`, `w3_tile`. `w3_dbg 1|2|3` shows the reflection, refraction or depth.
+
+### Measured
+
+1080p, 4x MSAA, vsync 144 Hz:
+- frame rate stays at 144.6 fps (one 12-frame window read 142.9);
+- the water3 CPU time is 0.45–0.73 ms per frame, replaying 140–324 records and 9k–27k vertices.
+
+Screenshots: `re-work/shots/w4d/source.png` (final), `w4d/d1.png` (the reflection target: the mirrored ships),
+`w4b/` (early tuning).
+
+### Limits
+
+- Reflection of models uses their textures unlit.
+- The sky in the reflection is a flat colour.
+- Things the engine draws outside model.c and the terrain path (particles, dreXmod effects) are not reflected.
+- Records drawn before the first terrain of a frame have no main view and are skipped.

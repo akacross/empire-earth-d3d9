@@ -77,6 +77,8 @@ borderless=0     ; 1: a windowed game becomes a borderless window covering the m
 frame_cap=0      ; 0 off, or a frame rate limit (60, 75, 120, 144, 240 in the menu; any 20..1000 here)
 anisotropy=0     ; 0 off, 2, 4, 8 or 16
 water=0          ; 0 classic, 1 shader water (waves, sun glints, Fresnel), 2 also screen-space reflections
+                 ; 3 Source-style: mirrored replay reflections of ships/buildings, refraction, depth tint, foam
+                 ; water_reflect_res=2 water_wave/specular/reflect/refract/depth/foam/tile=100 (% of default)
 gamma=100        ; 100 = 1.0; 80..140 in the menu (a shader pass; needs d3dcompiler_47.dll, part of Windows 10+ and Proton)
 ```
 
