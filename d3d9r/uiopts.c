@@ -46,6 +46,7 @@ static Opt OPTS[] = {
     {39001, "Borderless Window", &g_opt_borderless, 2, {0, 1}, NULL, "borderless", "Show the game in a borderless window covering the whole monitor (when it runs in a window)."},
     {39003, "Frame Cap", &g_opt_cap, 6, {0, 60, 75, 120, 144, 240}, "%d", "frame_cap", "Limit the frame rate. Each click picks the next limit."},
     {39002, "Anisotropic Filter", &g_opt_af, 5, {0, 2, 4, 8, 16}, "%dx", "anisotropy", "Sharper textures on surfaces seen at an angle, such as distant terrain. Each click picks the next level."},
+    {39006, "Water", &g_opt_water, 3, {0, 1, 2}, "%d", "water", "Water: Classic is the original look; Shader adds moving waves, sun glints and sky reflection; Reflections also mirrors the shore and units."},
     {39004, "Gamma", &g_opt_gamma, 7, {100, 110, 120, 130, 140, 80, 90}, "%d.%02d", "gamma", "Brighten or darken the picture (only the game, not the desktop). Each click picks the next value."},
 };
 #define NOPTS (int)(sizeof OPTS / sizeof OPTS[0])
@@ -58,7 +59,8 @@ static void opt_label(const Opt *o, char *s, size_t n)
 {
     int x = *o->var;
     if (!o->fmt) snprintf(s, n, "%s", o->name);
-    else if (x == o->vals[0]) snprintf(s, n, "%s: Off", o->name);
+    else if (x == o->vals[0]) snprintf(s, n, "%s: %s", o->name, strcmp(o->key, "water") ? "Off" : "Classic");
+    else if (!strcmp(o->key, "water")) snprintf(s, n, "%s: %s", o->name, x == 1 ? "Shader" : "Reflections");
     else if (!strcmp(o->key, "gamma")) snprintf(s, n, "%s: %d.%02d", o->name, x / 100, x % 100);
     else { char f[16]; snprintf(f, sizeof f, o->fmt, x); snprintf(s, n, "%s: %s", o->name, f); }
 }
@@ -120,8 +122,8 @@ static void ui_add_clones(uint8_t *aa, uint8_t *vs, uint8_t *sh, uint8_t **a, si
     /* that column's controls with this height: High, Low (radios), Hi-Res Lighting, Vertical Sync. The middle
      * column gets five rows: High, Medium (halfway), Low, Hi-Res Filter (= the Shadows row), Hi-Res Lighting */
     float h = bots[0] - tops[0];
-    float rows[5] = {tops[0], (tops[0] + tops[1]) / 2, tops[1], EF(sh, 0x1c), tops[2]};
-    if (NOPTS > 5) return;
+    float rows[6] = {tops[0], (tops[0] + tops[1]) / 2, tops[1], EF(sh, 0x1c), tops[2], (tops[2] + tops[3]) / 2};
+    if (NOPTS > 6) return;
     for (int i = 0; i < NOPTS; i++) { tops[i] = rows[i]; bots[i] = rows[i] + h; }
     nr = NOPTS;
     float left = EF(vs, 0x14) + (EF(sh, 0x14) - EF(vs, 0x14)) * 0.45f, right = EF(sh, 0x14) - 0.004f;
