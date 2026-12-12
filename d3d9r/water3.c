@@ -33,7 +33,7 @@ typedef HRESULT (WINAPI *D3DCompile_t)(const void *, SIZE_T, const char *, const
                                        const char *, UINT, UINT, void **, void **);
 
 /* ---- tuning (settings.ini [video]) */
-static struct { int res, wave, spec, refl, depth, foam, refr, tile, dbg, unlit; } K = {2, 100, 100, 100, 100, 100, 100, 100, 0, 0};
+static struct { int res, wave, spec, refl, depth, foam, refr, tile, dbg, unlit, nosky; } K = {2, 100, 100, 100, 100, 100, 100, 100, 0, 0, 0};
 static int g_k_loaded;
 static void load_k(void)
 {
@@ -55,7 +55,8 @@ void water3_ctl(const char *key, int v)
     if (!strcmp(key, "wave")) K.wave = v; else if (!strcmp(key, "spec")) K.spec = v; else if (!strcmp(key, "refl")) K.refl = v;
     else if (!strcmp(key, "depth")) K.depth = v; else if (!strcmp(key, "foam")) K.foam = v; else if (!strcmp(key, "refr")) K.refr = v;
     else if (!strcmp(key, "tile")) K.tile = v; else if (!strcmp(key, "dbg")) K.dbg = v;
-    else if (!strcmp(key, "unlit")) K.unlit = v;  /* test: the replay without lights, as before */
+    else if (!strcmp(key, "unlit")) K.unlit = v;
+    else if (!strcmp(key, "nosky")) K.nosky = v;  /* test: the flat sky colour only, as before */  /* test: the replay without lights, as before */
     d9log("water3: %s %d", key, v);
 }
 
@@ -130,7 +131,8 @@ void wrec_draw(DevState *s, int world, const Vtx *v, UINT nv, const uint16_t *ix
     D3DMATRIX vw;
     IDirect3DDevice9_GetTransform(d, D3DTS_VIEW, &vw);
     static unsigned rej, acc;
-    if (world && (!l->has_main || memcmp(&vw, &l->vmain, sizeof vw))) {   /* not the main camera */
+    if (world == 2) {                             /* the sky: its own view (main rotation, own translation), kept as is */
+    } else if (world && (!l->has_main || memcmp(&vw, &l->vmain, sizeof vw))) {   /* not the main camera */
         if (++rej % 20000 == 1) d9log("wrec: %u model draws not on the main view (%u kept), has_main %d, v %.3f %.3f %.3f / main %.3f %.3f %.3f",
             rej, acc, l->has_main, vw._11, vw._22, vw._43, l->vmain._11, l->vmain._22, l->vmain._43);
         return;
@@ -412,6 +414,35 @@ static void draw_rec(IDirect3DDevice9 *d, const List *l, const Rec *r)
 
 static unsigned g_nrefl, g_nprev;
 /* mirrored replay: this frame's records so far, then last frame's models drawn after its water */
+static unsigned g_nsky;
+/* The sky first: its view has the main camera's rotation and its own translation, so mirroring it about a plane
+ * through the eye (R0: R without the 2hn offset) reflects it at infinity. No depth, no near-plane clip. */
+static void replay_sky(IDirect3DDevice9 *d, const D3DMATRIX *R0, const D3DMATRIX *P)
+{
+    const List *l = &g_l[g_cur];
+    IDirect3DDevice9_SetTransform(d, D3DTS_PROJECTION, P);
+    g_nsky = 0;
+    for (uint32_t i = 0; i < l->n; i++) {
+        const Rec *r = &l->r[i];
+        if (r->world != 2) continue;
+        D3DMATRIX v;
+        mat_mul(&v, &r->v, R0);
+        IDirect3DDevice9_SetTransform(d, D3DTS_WORLD, &r->w);
+        IDirect3DDevice9_SetTransform(d, D3DTS_VIEW, &v);
+        set_rec_state(d, r, 1);
+        IDirect3DDevice9_SetRenderState(d, D3DRS_FOGENABLE, FALSE);
+        IDirect3DDevice9_SetRenderState(d, D3DRS_ZENABLE, FALSE);
+        IDirect3DDevice9_SetRenderState(d, D3DRS_ZWRITEENABLE, FALSE);
+        if (r->lset >= l->nls) IDirect3DDevice9_SetRenderState(d, D3DRS_LIGHTING, FALSE);
+        else for (DWORD k = 0; k < 8; k++) {
+            if (l->ls[r->lset].on[k]) IDirect3DDevice9_SetLight(d, k, &l->ls[r->lset].l[k]);
+            IDirect3DDevice9_LightEnable(d, k, l->ls[r->lset].on[k]);
+        }
+        draw_rec(d, l, r);
+        g_nsky++;
+    }
+}
+
 static void replay_refl(IDirect3DDevice9 *d, const D3DMATRIX *R, const D3DMATRIX *P, const D3DMATRIX *vnow)
 {
     IDirect3DDevice9_SetVertexShader(d, NULL); IDirect3DDevice9_SetPixelShader(d, NULL);
@@ -424,7 +455,7 @@ static void replay_refl(IDirect3DDevice9 *d, const D3DMATRIX *R, const D3DMATRIX
         uint32_t i0 = pass ? l->water_at : 0;
         for (uint32_t i = i0; i < l->n; i++) {
             const Rec *r = &l->r[i];
-            if (pass && !r->world) continue;
+            if (r->world == 2 || (pass && !r->world)) continue;
             D3DMATRIX v;
             mat_mul(&v, r->world ? vnow : &r->v, R);
             IDirect3DDevice9_SetTransform(d, D3DTS_WORLD, &r->w);
@@ -622,6 +653,12 @@ int water3_draw(void *self, DevState *s, GEScreenRecord *rc, uint8_t *m, uint8_t
     IDirect3DDevice9_SetViewport(d, &vp);
     IDirect3DDevice9_SetRenderState(d, D3DRS_SCISSORTESTENABLE, FALSE);
     IDirect3DDevice9_SetRenderState(d, D3DRS_CLIPPLANEENABLE, 0);
+    if (!K.nosky) {
+        IDirect3DDevice9_SetVertexShader(d, NULL); IDirect3DDevice9_SetPixelShader(d, NULL);
+        IDirect3DDevice9_SetFVF(d, VTX_FVF);
+        D3DMATRIX R0 = Rm; R0.m[3][0] = R0.m[3][1] = R0.m[3][2] = 0;
+        replay_sky(d, &R0, &P);
+    }
     replay_refl(d, &Rm, &Po, &vnow);
     const float DMAX = 16.0f;
     IDirect3DDevice9_SetRenderTarget(d, 0, dsf);
@@ -684,8 +721,8 @@ int water3_draw(void *self, DevState *s, GEScreenRecord *rc, uint8_t *m, uint8_t
     LARGE_INTEGER q1; QueryPerformanceCounter(&q1);
     g_w3_ticks += q1.QuadPart - q0.QuadPart; g_w3_n++;
     if (g_w3_n >= 600) {
-        d9log("water3: plane h %.3f up %.2f %.2f %.2f, %u+%u records replayed (lists %u verts / %u prev), cpu %.3f ms avg",
-              h, U[0], U[1], U[2], g_nrefl, g_nprev, l->nv, g_l[g_cur ^ 1].nv,
+        d9log("water3: plane h %.3f up %.2f %.2f %.2f, %u+%u records replayed, %u sky (lists %u verts / %u prev), cpu %.3f ms avg",
+              h, U[0], U[1], U[2], g_nrefl, g_nprev, g_nsky, l->nv, g_l[g_cur ^ 1].nv,
               (double)g_w3_ticks * 1000.0 / (double)X.f.QuadPart / g_w3_n);
         g_w3_ticks = 0; g_w3_n = 0;
     }

@@ -310,6 +310,7 @@ void wrec_main(GEScreenRecord *rc);
 void wrec_draw(DevState *s, int world, const Vtx *v, UINT nv, const uint16_t *ix, UINT nprim);
 void wrec_frame(void);
 extern int g_wrec_terrain;
+extern int g_wsky;                /* inside DrawSky (model.c) */
 void ms_gpu_(DevState *s);
 void ms_read_(DevState *s);
 static inline void ms_gpu(DevState *s) { if (s->ms_rt) ms_gpu_(s); }            /* before drawing */

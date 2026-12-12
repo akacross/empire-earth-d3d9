@@ -326,6 +326,12 @@ Screenshots: `re-work/shots/w4d/source.png` (final), `w4d/d1.png` (the reflectio
   the normals. Earlier, models were drawn unlit, because the lights in force at DrawWater aren't the models'
   lights and came out black. On the A/B save the lit and unlit reflections differ in 0.09% of pixels: the
   models' shading is mostly in their vertex colours. `ctl w3_unlit 1` draws them unlit for comparison.
-- The sky in the reflection is a flat colour.
+- The sky: DrawSky draws are recorded as their own kind (model.c sets `g_wsky`). Their view has the main
+  camera's rotation and its own translation, so the reflection draws them first, mirrored about a plane through
+  the eye (the reflection without its 2hn offset), with no depth and no oblique clip. On the A/B save the game's
+  sky is two pieces: an untextured box in a flat `b2e4fb`, and one small blended textured piece with zero vertex
+  alpha. The old fallback clear already used the fog colour, which equals that sky colour there, so the
+  reflection doesn't visibly change. The pass keeps it right where the fog and sky colours differ.
+  `ctl w3_nosky 1` skips it.
 - Things the engine draws outside model.c and the terrain path (particles, dreXmod effects) are not reflected.
 - Records drawn before the first terrain of a frame have no main view and are skipped.
