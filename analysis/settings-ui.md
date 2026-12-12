@@ -321,7 +321,11 @@ Screenshots: `re-work/shots/w4d/source.png` (final), `w4d/d1.png` (the reflectio
 
 ### Limits
 
-- Reflection of models uses their textures unlit.
+- Models in the reflection are drawn with the lights they were drawn with: each model record keeps the 8
+  lights in force (deduplicated per list). Lights are world space, so the mirrored view mirrors them along with
+  the normals. Earlier, models were drawn unlit, because the lights in force at DrawWater aren't the models'
+  lights and came out black. On the A/B save the lit and unlit reflections differ in 0.09% of pixels: the
+  models' shading is mostly in their vertex colours. `ctl w3_unlit 1` draws them unlit for comparison.
 - The sky in the reflection is a flat colour.
 - Things the engine draws outside model.c and the terrain path (particles, dreXmod effects) are not reflected.
 - Records drawn before the first terrain of a frame have no main view and are skipped.

@@ -33,7 +33,7 @@ typedef HRESULT (WINAPI *D3DCompile_t)(const void *, SIZE_T, const char *, const
                                        const char *, UINT, UINT, void **, void **);
 
 /* ---- tuning (settings.ini [video]) */
-static struct { int res, wave, spec, refl, depth, foam, refr, tile, dbg; } K = {2, 100, 100, 100, 100, 100, 100, 100, 0};
+static struct { int res, wave, spec, refl, depth, foam, refr, tile, dbg, unlit; } K = {2, 100, 100, 100, 100, 100, 100, 100, 0, 0};
 static int g_k_loaded;
 static void load_k(void)
 {
@@ -55,6 +55,7 @@ void water3_ctl(const char *key, int v)
     if (!strcmp(key, "wave")) K.wave = v; else if (!strcmp(key, "spec")) K.spec = v; else if (!strcmp(key, "refl")) K.refl = v;
     else if (!strcmp(key, "depth")) K.depth = v; else if (!strcmp(key, "foam")) K.foam = v; else if (!strcmp(key, "refr")) K.refr = v;
     else if (!strcmp(key, "tile")) K.tile = v; else if (!strcmp(key, "dbg")) K.dbg = v;
+    else if (!strcmp(key, "unlit")) K.unlit = v;  /* test: the replay without lights, as before */
     d9log("water3: %s %d", key, v);
 }
 
@@ -80,12 +81,15 @@ typedef struct {
     DWORD rs[NRS], ts[2][NTS], ss[2][NSS];
     uint32_t v0, nv, i0, nprim;
     uint8_t world;
+    uint16_t lset;                /* lights in force when it was drawn (models only) */
 } Rec;
+typedef struct { D3DLIGHT9 l[8]; BOOL on[8]; } LSet;
 typedef struct {
     Rec *r; uint32_t n, cap;
     Vtx *v; uint32_t nv, vcap;
     uint16_t *ix; uint32_t ni, icap;
     uint32_t water_at; int has_main; D3DMATRIX vmain;
+    LSet *ls; uint32_t nls, lscap;
 } List;
 static List g_l[2];
 static int g_cur;
@@ -96,7 +100,7 @@ static void list_clear(List *l)
 {
     for (uint32_t i = 0; i < l->n; i++)
         for (int k = 0; k < 2; k++) if (l->r[i].tex[k]) IDirect3DBaseTexture9_Release(l->r[i].tex[k]);
-    l->n = l->nv = l->ni = 0; l->water_at = 0; l->has_main = 0;
+    l->n = l->nv = l->ni = 0; l->water_at = 0; l->has_main = 0; l->nls = 0;
 }
 
 void wrec_main(GEScreenRecord *rc)                /* DrawTerrainMesh: the main camera's view for this frame */
@@ -135,7 +139,15 @@ void wrec_draw(DevState *s, int world, const Vtx *v, UINT nv, const uint16_t *ix
     if (!grow((void **)&l->r, &l->cap, l->n + 1, sizeof(Rec)) || !grow((void **)&l->v, &l->vcap, l->nv + nv, sizeof(Vtx)) ||
         (ix && !grow((void **)&l->ix, &l->icap, l->ni + nprim * 3, 2))) return;
     Rec *r = &l->r[l->n];
-    r->v = vw; r->world = (uint8_t)world;
+    r->v = vw; r->world = (uint8_t)world; r->lset = 0xffff;
+    if (world) {                                  /* the engine sets lights per model: keep the set this one used */
+        LSet cur; memset(&cur, 0, sizeof cur);
+        for (DWORD k = 0; k < 8; k++)
+            if (SUCCEEDED(IDirect3DDevice9_GetLightEnable(d, k, &cur.on[k])) && cur.on[k]) IDirect3DDevice9_GetLight(d, k, &cur.l[k]);
+            else cur.on[k] = FALSE;
+        if (l->nls && !memcmp(&l->ls[l->nls - 1], &cur, sizeof cur)) r->lset = (uint16_t)(l->nls - 1);
+        else if (l->nls < 0xffff && grow((void **)&l->ls, &l->lscap, l->nls + 1, sizeof(LSet))) { l->ls[l->nls] = cur; r->lset = (uint16_t)l->nls++; }
+    }
     IDirect3DDevice9_GetTransform(d, D3DTS_WORLD, &r->w);
     for (DWORD k = 0; k < 2; k++) {
         r->tex[k] = NULL; IDirect3DDevice9_GetTexture(d, k, &r->tex[k]);
@@ -406,6 +418,7 @@ static void replay_refl(IDirect3DDevice9 *d, const D3DMATRIX *R, const D3DMATRIX
     IDirect3DDevice9_SetFVF(d, VTX_FVF);
     IDirect3DDevice9_SetTransform(d, D3DTS_PROJECTION, P);
     g_nrefl = g_nprev = 0;
+    const LSet *applied = NULL;
     for (int pass = 0; pass < 2; pass++) {
         const List *l = &g_l[pass ? g_cur ^ 1 : g_cur];
         uint32_t i0 = pass ? l->water_at : 0;
@@ -418,7 +431,17 @@ static void replay_refl(IDirect3DDevice9 *d, const D3DMATRIX *R, const D3DMATRIX
             IDirect3DDevice9_SetTransform(d, D3DTS_VIEW, &v);
             set_rec_state(d, r, 1);
             IDirect3DDevice9_SetRenderState(d, D3DRS_FOGENABLE, FALSE);   /* mirrored depth would over-fog it */
-            if (r->world) IDirect3DDevice9_SetRenderState(d, D3DRS_LIGHTING, FALSE);   /* the engine's lights come out black mirrored */
+            if (r->world) {
+                const LSet *ls = r->lset < l->nls ? &l->ls[r->lset] : NULL;
+                if (!ls || K.unlit) IDirect3DDevice9_SetRenderState(d, D3DRS_LIGHTING, FALSE);
+                else if (ls != applied) {         /* lights are world space: the mirrored view mirrors them too */
+                    for (DWORD k = 0; k < 8; k++) {
+                        if (ls->on[k]) IDirect3DDevice9_SetLight(d, k, &ls->l[k]);
+                        IDirect3DDevice9_LightEnable(d, k, ls->on[k]);
+                    }
+                    applied = ls;
+                }
+            }
             draw_rec(d, l, r);
             if (pass) g_nprev++; else g_nrefl++;
         }
