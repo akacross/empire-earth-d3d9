@@ -67,14 +67,16 @@ antialiasing=1
 antialiasing_samples=4   ; 2 to 16, as far as the card supports
 ```
 
-More options are read from the same file, each off by default (off renders exactly as before). They don't
-have controls in the Video Settings screen yet. Edit the file while the game is closed:
+Four more options are in the same screen, in the middle of the Model Detail / Effect Detail box:
+**Borderless Window**, **Frame Cap**, **Anisotropic Filter** and **Gamma**. A multi-value option moves to its next
+value with each click, and its label shows the value. Each applies at once and is saved in the same file. All are
+off by default, which renders exactly as before.
 
 ```ini
-anisotropy=0     ; 0 off, 2, 4, 8 or 16: anisotropic texture filtering
-frame_cap=0      ; 0 off, or a frame rate limit, e.g. 60 (works with or without vsync)
 borderless=0     ; 1: a windowed game becomes a borderless window covering the monitor
-gamma=100        ; 100 = 1.0; not visible yet (windowed swap chains ignore the gamma ramp)
+frame_cap=0      ; 0 off, or a frame rate limit (60, 75, 120, 144, 240 in the menu; any 20..1000 here)
+anisotropy=0     ; 0 off, 2, 4, 8 or 16
+gamma=100        ; 100 = 1.0; 80..140 in the menu (a shader pass; needs d3dcompiler_47.dll, part of Windows 10+ and Proton)
 ```
 
 The antialiasing box is off by default, which renders exactly as before. Cancel doesn't undo it: the box applies as soon as

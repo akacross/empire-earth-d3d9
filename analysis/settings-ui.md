@@ -79,44 +79,93 @@ default. The settings are read when the renderer starts, and applied between fra
   size and Present scales it. The window-size hold in screen.c follows (`d9_set_window_hold`). Verified under
   Proton with KDE Wayland: the window covers the whole screen, taskbar included (`re-work/shots/opt-bl`). The
   game's own fullscreen is already a borderless window at the mode size, so there's nothing to change there.
-- **Gamma**: `IDirect3DDevice9::SetGammaRamp`. **This has no visible effect yet.** Our device is always windowed,
-  and DXVK, like Windows, ignores the gamma ramp for windowed swap chains. Measured at gamma 1.4: the desktop
-  capture's mean is 0.2858 against the back buffer's 0.2857. The fix is a post pass before Present: copy the back
-  buffer to a texture and draw it through a pixel shader with a 256-entry lookup texture. The shader bytecode has
-  to be written by hand, since no shader compiler is available without a download. That pass also has to follow
-  the MSAA rules (resolve first, `ms_read`).
-- **Render scale**: not started. Plan: draw 3D into an offscreen render target of scale × back-buffer size (plus a
-  depth buffer of the same size). Set2DMode resolves or stretches it into the back buffer before the 2D/UI draws,
-  so the interface stays at native size. Mouse and picking need no change, because the engine's viewport and
-  coordinates stay in back-buffer units and only the 3D target's viewport is scaled. It must slot into
-  `ms_gpu`/`ms_read` the same way as MSAA. If both are on, MSAA applies to the scaled target.
+- **Gamma** (`d3d9r/gamma.c`): a post pass. `SetGammaRamp` does nothing for a windowed swap chain, and ours always
+  is: DXVK, like Windows, ignores the ramp there. I measured no change at 1.4.
+  - Before Present, the finished frame is copied (StretchRect) into a texture. It is then drawn back over the back
+    buffer through a ps_2_0 pixel shader that looks each channel up in a 256x1 table, `pow(x, 1/gamma)`.
+  - After Present, the uncorrected copy is put back. The engine relies on the back buffer keeping its contents
+    between frames (the cursor save-under, CPU writes), so the corrected image can't stay in it.
+  - The shader is compiled at run time with `D3DCompile` from `d3dcompiler_47.dll`. Proton ships that DLL in the
+    prefix, and Windows 10+ has it, so nothing was installed or downloaded. If it's missing, gamma logs that and
+    stays off.
+  - It runs after `ms_read`, so MSAA's flags are unaffected. It affects only the game's window, not the desktop.
+  - Measured at 1.40: the desktop capture's mean over a patch is 0.2253. The back buffer gives 0.1447, and
+    0.2260 with pow(1/1.4) applied (`re-work/shots/ui4`). The renderer's own D9R_SHOTDIR / ctl shots are taken
+    before the pass, so they show the uncorrected frame.
+- **Render scale: not implemented.** Why it is more than a scaled render target:
+  - The engine draws its 2D and interface parts as pre-transformed (XYZRHW) vertices in back-buffer pixels. The
+    viewport doesn't apply to those, so every 2D draw path would have to rescale its positions.
+  - It also writes the back buffer with the CPU (locks, GDI DCs, copies).
+  - Splitting it as "3D at scale, 2D native" needs a resolve point between the world and the interface. Set2DMode
+    is the candidate, but the world and HUD interleave (terrain highlight, overlays and the 0..0 depth window
+    after the world pass).
+  - The MSAA dual-target model (`ms_gpu`/`ms_read`) is the right frame for it: the scaled target would play
+    `ms_rt`'s part, resolved with a LINEAR StretchRect. But first the 3D viewport/projection scaling and the
+    pre-transformed 2D rescale have to be found and handled.
+  - Picking is unaffected as long as the engine's own coordinates stay in back-buffer units.
 
-### Video Settings controls (`d3d9r/uiopts.c`): unfinished, off unless `D9R_UIOPTS=1`
+### Video Settings controls (`d3d9r/uiopts.c`): working
 
-- What was tried: the antialiasing entry (3287) is cloned four times with the `UIControlsTable` copy constructor
-  (`??0UIControlsTable@@QAE@ABV0@@Z`, 0x10066153). Each clone gets an id (39001..39004) and a rectangle in the
-  free middle column of the Model/Effect Detail box. The clones are appended to `sUIControlsArray` in a buffer of
-  our own. Each one is meant to be a "cycle" checkbox: a click moves to the next value, and the box is ticked
-  when the option isn't off.
-- Labels: the clones get fake string ids equal to their control ids. Low-Level Engine.dll's `LoadStringA` import
-  is redirected in memory (an IAT patch, no file change) to answer those ids with "Name: value".
-  `UICheckBox::SetText` can't be used on these boxes: it crashed, because the label pointer at checkbox+0x104 was
-  not a valid object.
-- Result: `UIForm::GetControlById` does find the clones once the form is built, so forms do build controls from
-  the vector. But the clones aren't drawn, and they read back as ticked on the first frame. The poll took that as
-  a click and cycled every option, which is why the code is behind the switch.
-- What to look at next:
-  - `UIForm::AddControl` (0x10070da3) stores a control at form+0xf8[control+0x7c] and in a group list
-    form+0xf4[group]. The clones keep the original's index (+0x7c) and group. The index slot is already taken by
-    3287, so the clone is probably only in a list that isn't drawn. Give each clone a free index from
-    `UIForm::GetAvailableIndex`, and find where the entry's index field is (the vtable +0x60 call in
-    `CreateControl`, entry +0xf4).
-  - Also clear the cloned checked state, and ignore the first frames after the form opens.
-- `UIControlsTable::CreateControl` (0x1006885c) dispatches on the control type at entry +0x110:
-  - 2: checkbox;
-  - 3/4: combo box;
-  - 0x11/0x12: slider;
-  - 0xe/0x13: scroll bar.
+The four options are real checkboxes in the middle column of the Model Detail / Effect Detail box, from top to
+bottom:
+- Borderless Window
+- Frame Cap
+- Anisotropic Filter
+- Gamma
 
-  A combo box (`UIComboBox::AppendLine`, `GetCurrentSelection`) would be the better control for anisotropy,
-  frame cap and gamma once cloning works.
+A multi-value option is a cycle box: each click moves to the next value (frame cap Off/60/75/120/144/240,
+anisotropy Off/2x/4x/8x/16x, gamma Off/1.10/1.20/1.30/1.40/0.80/0.90). The label shows the value, and the box is
+ticked whenever the option isn't off. A click applies at once and is saved to settings.ini. As with the
+antialiasing box, Cancel doesn't undo it, and Reset Defaults doesn't touch it. `D9R_UIOPTS=0` leaves the boxes
+out.
+
+How it works (Low-Level Engine.dll):
+- **How a form builds its controls:** `UIForm::Open` (0x10072834) walks the form's own UICDatabase list. That's
+  the form+0x48 vector of 8-byte `{index into sUIControlsArray, control}` pairs. For each pair it:
+  - calls `UIControlsTable::CreateControl`;
+  - calls `UIForm::AddControl(control, entry+0x10c group)`, which stores the control at
+    form+0xf8[control+0x7c];
+  - sets the control's visibility from entry+0x14c.
+
+  Adding entries to `sUIControlsArray` alone does nothing. That was the earlier failure.
+- **The ids looked "found" earlier only because of a bug:** `UIForm::GetControlById` returns form+0xf8[-1]
+  (garbage) for an id that isn't there. That explains the earlier SetText crash and the "ticked" readings.
+  uiopts.c now looks controls up itself (form+0xf8, form+0x170 slots, id at control+0x80).
+- **The clones:**
+  - Each is the antialiasing entry copied with the `UIControlsTable` copy constructor, and given an id
+    (39001–39004), a rectangle, visible = 1 and unticked (+0x14d = 0).
+  - Each gets the next control slot (entry+0x114, which becomes control+0x7c).
+  - The form's two slot arrays (form+0xf8 and +0xfc, form+0x170 entries) are regrown with the engine's own
+    allocator (0x100847f0, as `UIForm::Init` does). The clones are then added to the form's list with
+    `UIForm::AddDatabaseControl`.
+  - This is done once per form object, while the form is closed.
+- **Labels and tooltips:** these use fake string ids. Low-Level Engine.dll's `LoadStringA` import is redirected
+  in memory, which answers them. The control id is the label; id+100 is the tooltip, and its offset is found as
+  the entry field that held the antialiasing tooltip, 8602. `UICheckBox::SetText` relabels a box live after a
+  click.
+- **Click areas:** the left column's radios and boxes had rectangles reaching into the middle column, and they
+  took the clicks (the first test click picked Model Detail Low; Cancel undid it). Their right edges now end
+  where the middle column starts. Their visible text is short, so nothing looks different.
+
+Screenshots:
+- `re-work/shots/ui3/__wait/settings.png`: the first drawn version.
+- `re-work/shots/ui4/m1.png`: anisotropy 4x and gamma 1.40 after clicks.
+- `re-work/shots/ui4/desk-gamma.png`: the desktop with gamma applied.
+- `re-work/shots/ab-d9/tip.png` and `desk-borderless.png`: a custom tooltip, and borderless and the frame cap
+  turned on live.
+
+A/B with everything off, against a fresh same-session DX7 run (`re-work/shots/ab-d9` vs `ab-dx7`,
+`-fuzz 2%`):
+
+| Screen | Pixels different | Notes |
+|---|---|---|
+| menu | 1 | |
+| sp | 342 | Same as every earlier baseline |
+| tools | 38 | Same as every earlier baseline |
+| settings | 12873 | See breakdown below |
+
+Settings breakdown:
+- 8007 in the top half: the Video Card name "(DXVK)", same as before.
+- 3816 for the new boxes column.
+- 799 for the antialiasing box.
+- About 250 elsewhere in the box.
