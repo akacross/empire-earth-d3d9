@@ -51,10 +51,9 @@ static Opt OPTS[] = {
 #define NOPTS (int)(sizeof OPTS / sizeof OPTS[0])
 #define ENTRY_ALLOC 0x400                         /* UIControlsTable is smaller than this (fields up to ~0x160) */
 
-/* the label: "Name: value". UICheckBox::SetText crashed on these boxes (the label pointer it reads isn't one
- * here), so labels come from the string table instead: the clones carry fake string ids (= their control ids)
- * and Low-Level Engine.dll's LoadStringA import answers them. The game builds the Video form's controls each
- * time the screen opens, so a label shows the value the option had when the screen was opened. */
+/* the label: "Name: value". The clones carry fake string ids (label = control id, tooltip = id + 100) and
+ * Low-Level Engine.dll's LoadStringA import answers them when the form builds its controls (every time the screen
+ * opens); after a click UICheckBox::SetText relabels the box. */
 static void opt_label(const Opt *o, char *s, size_t n)
 {
     int x = *o->var;
