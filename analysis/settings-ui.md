@@ -300,7 +300,7 @@ copy resolves `ms_rt` under MSAA; the extra targets are single-sample.
 |---|---|
 | `water_reflect_res` | Target size divisor: 1 = full, 2 = half (default) |
 | `water_wave` | Wave strength |
-| `water_specular` | Sun highlight |
+| `water_specular` | Sun highlight (default lowered 2026-12-12 to what 40 was: at the old strength the wave glints saturated to white streaks) |
 | `water_reflect` | Reflectance |
 | `water_refract` | Refraction distortion |
 | `water_depth` | Absorption |

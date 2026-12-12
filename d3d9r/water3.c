@@ -770,7 +770,7 @@ int water3_draw(void *self, DevState *s, GEScreenRecord *rc, uint8_t *m, uint8_t
     float tm = (float)((double)(now.QuadPart - X.t0.QuadPart) / (double)X.f.QuadPart);
     float tile = 0.54f * K.tile / 100.0f;
     float Tc[4] = {tm, 0.30f * K.wave / 100.0f, 2.5f, 1.6f};
-    float sun[4] = {1.0f, 0.93f, 0.78f, 0.6f * K.spec / 100.0f};
+    float sun[4] = {1.0f, 0.93f, 0.78f, 0.24f * K.spec / 100.0f};   /* 0.6 saturated the wave glints to white */
     float scr[4] = {1.0f / s->bbw, 1.0f / s->bbh, 0.70f * K.refl / 100.0f, 0.035f * K.refr / 100.0f};
     float prm[4] = {tile, 900.0f, 0.03f * K.wave / 100.0f, 0.05f * K.depth / 100.0f};
     float dm[4] = {DMAX, 0.9f * K.foam / 100.0f, (float)K.dbg, 0};
