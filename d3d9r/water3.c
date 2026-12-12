@@ -34,6 +34,7 @@ typedef HRESULT (WINAPI *D3DCompile_t)(const void *, SIZE_T, const char *, const
 
 /* ---- tuning (settings.ini [video]) */
 static struct { int res, wave, spec, refl, depth, foam, refr, tile, dbg, unlit, nosky; } K = {2, 100, 100, 100, 100, 100, 100, 100, 0, 0, 0};
+int g_w3trace;                                    /* ctl w3_trace 1: log the next frame's 3D draws in order */
 static int g_k_loaded;
 static void load_k(void)
 {
@@ -56,7 +57,8 @@ void water3_ctl(const char *key, int v)
     else if (!strcmp(key, "depth")) K.depth = v; else if (!strcmp(key, "foam")) K.foam = v; else if (!strcmp(key, "refr")) K.refr = v;
     else if (!strcmp(key, "tile")) K.tile = v; else if (!strcmp(key, "dbg")) K.dbg = v;
     else if (!strcmp(key, "unlit")) K.unlit = v;
-    else if (!strcmp(key, "nosky")) K.nosky = v;  /* test: the flat sky colour only, as before */  /* test: the replay without lights, as before */
+    else if (!strcmp(key, "nosky")) K.nosky = v;
+    else if (!strcmp(key, "trace")) g_w3trace = v ? 1 : 0;  /* test: the flat sky colour only, as before */  /* test: the replay without lights, as before */
     d9log("water3: %s %d", key, v);
 }
 
@@ -140,6 +142,12 @@ void wrec_draw(DevState *s, int world, const Vtx *v, UINT nv, const uint16_t *ix
     if (world) acc++;
     if (!grow((void **)&l->r, &l->cap, l->n + 1, sizeof(Rec)) || !grow((void **)&l->v, &l->vcap, l->nv + nv, sizeof(Vtx)) ||
         (ix && !grow((void **)&l->ix, &l->icap, l->ni + nprim * 3, 2))) return;
+    if (g_w3trace == 2) {
+        DWORD ab = 0, zw = 0; IDirect3DDevice9_GetRenderState(d, D3DRS_ALPHABLENDENABLE, &ab); IDirect3DDevice9_GetRenderState(d, D3DRS_ZWRITEENABLE, &zw);
+        IDirect3DBaseTexture9 *t = NULL; IDirect3DDevice9_GetTexture(d, 0, &t);
+        d9log("trace: %s rec %u: %u verts %u prims blend %lu zwrite %lu tex %p", world == 2 ? "sky" : world ? "model" : "terrain", l->n, nv, nprim, ab, zw, (void *)t);
+        if (t) IDirect3DBaseTexture9_Release(t);
+    }
     Rec *r = &l->r[l->n];
     r->v = vw; r->world = (uint8_t)world; r->lset = 0xffff;
     if (world) {                                  /* the engine sets lights per model: keep the set this one used */
@@ -166,6 +174,8 @@ void wrec_draw(DevState *s, int world, const Vtx *v, UINT nv, const uint16_t *ix
 
 void wrec_frame(void)                             /* ShowScene: this frame's list becomes the previous one */
 {
+    if (g_w3trace == 2) { g_w3trace = 0; d9log("trace: end of frame"); }
+    else if (g_w3trace == 1) g_w3trace = 2;
     if (g_opt_water < 3 && !g_l[0].n && !g_l[1].n) return;
     g_cur ^= 1;
     list_clear(&g_l[g_cur]);
@@ -582,6 +592,7 @@ int water3_draw(void *self, DevState *s, GEScreenRecord *rc, uint8_t *m, uint8_t
     IDirect3DDevice9 *d = s->dev;
     List *l = &g_l[g_cur];
     l->water_at = l->n;
+    if (g_w3trace == 2) d9log("trace: water at rec %u", l->n);
     const void *cam_xform = (const uint8_t *)rc->viewport + 0xf0;
     /* world axes in (pre-swap) camera space */
     float o3[3], a3[3][3], P0[3] = {0, 0, 0}, PX[3] = {1, 0, 0}, PY[3] = {0, 1, 0}, PZ[3] = {0, 0, 1};

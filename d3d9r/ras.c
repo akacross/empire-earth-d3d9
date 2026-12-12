@@ -1024,6 +1024,8 @@ long TC SLOT(ras, 13)(void *self, PArray *pa, unsigned long np, VArray *va, unsi
         }
         v = tmp;
     }
+    { extern int g_w3trace; if (g_w3trace == 2) { DWORD ab = 0; IDirect3DDevice9_GetRenderState(s->dev, D3DRS_ALPHABLENDENABLE, &ab);
+        d9log("trace: polyarray %lu polys %lu verts tex %p blend %lu v0 %.1f %.1f %.1f col %08lx", np, nv, tex, ab, v[0].x, v[0].y, v[0].z, (unsigned long)v[0].color); } }
     draw_tris(s, pa->idx, np * 3, v, nv);
     free(tmp);
     rec(R, id)->scene_polys += np;

@@ -333,5 +333,11 @@ Screenshots: `re-work/shots/w4d/source.png` (final), `w4d/d1.png` (the reflectio
   alpha. The old fallback clear already used the fog colour, which equals that sky colour there, so the
   reflection doesn't visibly change. The pass keeps it right where the fog and sky colours differ.
   `ctl w3_nosky 1` skips it.
-- Things the engine draws outside model.c and the terrain path (particles, dreXmod effects) are not reflected.
+- Particles and effects. EE-AOC's effect classes (EEE2DExplosion, EEE3DParticle and others) draw through
+  rasterizer offset 0x4c, `Draw(GEModel)`, so they are recorded like any model. Models drawn after the water are
+  replayed from the previous frame's list. Traces on the A/B save (`ctl w3_trace 1` logs one frame's 3D draws in
+  order) show: the sky, the terrain, every model, one polygon array (slot 13), then the water last. No model draw
+  was ever rejected as off the main view. The slot 13 polygon arrays (a translucent white one before the water, a
+  red one after it, both flat at height 0) aren't recorded. Not yet seen on screen: a frame with live smoke or
+  explosions, to confirm they appear in the reflection.
 - Records drawn before the first terrain of a frame have no main view and are skipped.
