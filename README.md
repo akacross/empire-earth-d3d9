@@ -67,7 +67,17 @@ antialiasing=1
 antialiasing_samples=4   ; 2 to 16, as far as the card supports
 ```
 
-It is off by default, which renders exactly as before. Cancel doesn't undo it: the box applies as soon as
+More options are read from the same file, each off by default (off renders exactly as before). They don't
+have controls in the Video Settings screen yet. Edit the file while the game is closed:
+
+```ini
+anisotropy=0     ; 0 off, 2, 4, 8 or 16: anisotropic texture filtering
+frame_cap=0      ; 0 off, or a frame rate limit, e.g. 60 (works with or without vsync)
+borderless=0     ; 1: a windowed game becomes a borderless window covering the monitor
+gamma=100        ; 100 = 1.0; not visible yet (windowed swap chains ignore the gamma ramp)
+```
+
+The antialiasing box is off by default, which renders exactly as before. Cancel doesn't undo it: the box applies as soon as
 it's clicked. Details in [analysis/settings-ui.md](analysis/settings-ui.md).
 
 ## Build
