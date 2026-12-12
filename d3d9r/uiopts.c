@@ -41,12 +41,12 @@ static void ui_log(const char *what, uint8_t *e)
  * rectangle in the free middle column of the Model/Effect Detail box, and appended to sUIControlsArray (in a
  * buffer of our own; the old one is left to the game). A multi-valued option is a "cycle" box: every click moves
  * to the next value, its label (UICheckBox::SetText) shows the value, and it is ticked when not off. */
-typedef struct { int id; const char *name; int *var; int nv; int vals[8]; const char *fmt; const char *key; } Opt;
+typedef struct { int id; const char *name; int *var; int nv; int vals[8]; const char *fmt; const char *key; const char *tip; } Opt;
 static Opt OPTS[] = {
-    {39001, "Borderless Window", &g_opt_borderless, 2, {0, 1}, NULL, "borderless"},
-    {39002, "Anisotropic Filter", &g_opt_af, 5, {0, 2, 4, 8, 16}, "%dx", "anisotropy"},
-    {39003, "Frame Cap", &g_opt_cap, 6, {0, 60, 75, 120, 144, 240}, "%d", "frame_cap"},
-    {39004, "Gamma", &g_opt_gamma, 7, {100, 110, 120, 130, 140, 80, 90}, "%d.%02d", "gamma"},
+    {39001, "Borderless Window", &g_opt_borderless, 2, {0, 1}, NULL, "borderless", "Show the game in a borderless window covering the whole monitor (when it runs in a window)."},
+    {39003, "Frame Cap", &g_opt_cap, 6, {0, 60, 75, 120, 144, 240}, "%d", "frame_cap", "Limit the frame rate. Each click picks the next limit."},
+    {39002, "Anisotropic Filter", &g_opt_af, 5, {0, 2, 4, 8, 16}, "%dx", "anisotropy", "Sharper textures on surfaces seen at an angle, such as distant terrain. Each click picks the next level."},
+    {39004, "Gamma", &g_opt_gamma, 7, {100, 110, 120, 130, 140, 80, 90}, "%d.%02d", "gamma", "Brighten or darken the picture (only the game, not the desktop). Each click picks the next value."},
 };
 #define NOPTS (int)(sizeof OPTS / sizeof OPTS[0])
 #define ENTRY_ALLOC 0x400                         /* UIControlsTable is smaller than this (fields up to ~0x160) */
@@ -66,6 +66,8 @@ static void opt_label(const Opt *o, char *s, size_t n)
 static int (WINAPI *g_LoadStringA)(HINSTANCE, UINT, LPSTR, int);
 static int WINAPI my_LoadStringA(HINSTANCE h, UINT id, LPSTR buf, int n)
 {
+    for (int i = 0; i < NOPTS; i++)
+        if ((UINT)OPTS[i].id + 100 == id && buf && n > 0) { lstrcpynA(buf, OPTS[i].tip, n); return lstrlenA(buf); }
     for (int i = 0; i < NOPTS; i++)
         if ((UINT)OPTS[i].id == id && buf && n > 0) {
             char s[64]; opt_label(&OPTS[i], s, sizeof s);
@@ -97,6 +99,7 @@ static void hook_loadstring(HMODULE m)
     d9log("ui: LoadStringA import not found; option boxes keep the antialiasing label");
 }
 
+static int g_clone_key[8] = {-1};               /* index of each clone in sUIControlsArray */
 typedef void (TC *CopyCtor_t)(void *, const void *);
 static void ui_add_clones(uint8_t *aa, uint8_t *vs, uint8_t *sh, uint8_t **a, size_t n)
 {
@@ -113,10 +116,30 @@ static void ui_add_clones(uint8_t *aa, uint8_t *vs, uint8_t *sh, uint8_t **a, si
         while (k > 0 && tops[k - 1] > EF(e, 0x1c)) { tops[k] = tops[k - 1]; bots[k] = bots[k - 1]; k--; }
         tops[k] = EF(e, 0x1c); bots[k] = EF(e, 0x20);
     }
-    d9log("ui: %d checkbox rows in the Vertical Sync column", nr);
-    if (nr < NOPTS) return;
+    d9log("ui: %d rows in the Vertical Sync column", nr);
+    if (nr != 4) return;
+    /* that column's controls with this height: High, Low (radios), Hi-Res Lighting, Vertical Sync. The middle
+     * column gets five rows: High, Medium (halfway), Low, Hi-Res Filter (= the Shadows row), Hi-Res Lighting */
+    float h = bots[0] - tops[0];
+    float rows[5] = {tops[0], (tops[0] + tops[1]) / 2, tops[1], EF(sh, 0x1c), tops[2]};
+    if (NOPTS > 5) return;
+    for (int i = 0; i < NOPTS; i++) { tops[i] = rows[i]; bots[i] = rows[i] + h; }
+    nr = NOPTS;
     float left = EF(vs, 0x14) + (EF(sh, 0x14) - EF(vs, 0x14)) * 0.45f, right = EF(sh, 0x14) - 0.004f;
+    /* the left column's radios and boxes have rectangles reaching into the middle column (their click area): end
+     * them where the middle column starts, or they take the clicks meant for the new boxes */
+    for (size_t i = 0; i < n; i++) {
+        uint8_t *e = a[i];
+        if (!e || EI(e, 0x108) != 5 || EF(e, 0x14) >= left || EF(e, 0x18) <= left) continue;
+        if (EF(e, 0x1c) < tops[0] - 0.01f || EF(e, 0x1c) > EF(vs, 0x1c) + 0.01f) continue;
+        d9log("ui: control %d right edge %.3f -> %.3f", EI(e, 0x104), EF(e, 0x18), left - 0.002f);
+        EF(e, 0x18) = left - 0.002f;
+    }
     if (!g_LoadStringA) hook_loadstring(m);
+    /* the tooltip string id: wherever the antialiasing entry holds 8602 (its tooltip) */
+    int tip_off = -1;
+    for (int o = 0x100; o < 0x200; o += 4) if (o != 0x128 && EI(aa, o) == 8602) { tip_off = o; break; }
+    d9log("ui: tooltip id at entry +0x%x", tip_off);
     size_t cap = n + NOPTS;
     uint8_t **buf = calloc(cap, sizeof *buf);
     memcpy(buf, a, n * sizeof *buf);
@@ -124,11 +147,16 @@ static void ui_add_clones(uint8_t *aa, uint8_t *vs, uint8_t *sh, uint8_t **a, si
         uint8_t *e = calloc(1, ENTRY_ALLOC);
         cc(e, aa);
         EI(e, 0x104) = OPTS[i].id;
-        if (g_LoadStringA) EI(e, 0x128) = OPTS[i].id;         /* fake string id, answered by my_LoadStringA */
+        if (g_LoadStringA) {
+            EI(e, 0x128) = OPTS[i].id;            /* fake string ids, answered by my_LoadStringA */
+            if (tip_off > 0) EI(e, tip_off) = OPTS[i].id + 100;
+        }
         EF(e, 0x14) = left; EF(e, 0x18) = right;
         EF(e, 0x1c) = tops[nr - NOPTS + i]; EF(e, 0x20) = bots[nr - NOPTS + i];
         e[0x14c] = 1;
+        e[0x14d] = 0;                             /* not ticked when built; opt_show sets the state */
         buf[n + i] = e;
+        g_clone_key[i] = (int)(n + i);
         ui_log(OPTS[i].name, e);
     }
     /* VC6 vector {alloc, first, last, end}: point it at our buffer */
@@ -150,10 +178,8 @@ int uiopts_apply(void)
     EF(aa, 0x1c) = EF(vs, 0x1c); EF(aa, 0x20) = EF(vs, 0x20);
     aa[0x14c] = 1;
     ui_log("antialias now", aa);
-    {   /* unfinished: the clones are created (GetControlById finds them) but not drawn, and they come up ticked;
-         * kept behind D9R_UIOPTS=1 for whoever continues (see analysis/settings-ui.md) */
-        char e[4] = ""; GetEnvironmentVariableA("D9R_UIOPTS", e, sizeof e);
-        if (e[0] == '1') ui_add_clones(aa, vs, sh, a, n);
+    {   char e[4] = ""; GetEnvironmentVariableA("D9R_UIOPTS", e, sizeof e);    /* D9R_UIOPTS=0: no option boxes */
+        if (e[0] != '0') ui_add_clones(aa, vs, sh, a, n);
     }
     g_applied = 1;
     return 1;
@@ -176,6 +202,7 @@ static void ini_load(void)
         for (int j = 0; j < OPTS[i].nv; j++) ok |= OPTS[i].vals[j] == x;
         if (!strcmp(OPTS[i].key, "frame_cap") && x >= 20 && x <= 1000) ok = 1;      /* any cap typed into the ini */
         if (!strcmp(OPTS[i].key, "gamma") && x >= 50 && x <= 250) ok = 1;
+        if (!strcmp(OPTS[i].key, "render_scale") && x >= 25 && x <= 200) ok = 1;
         *OPTS[i].var = ok ? x : OPTS[i].vals[0];
         if (*OPTS[i].var != OPTS[i].vals[0]) d9log("settings: %s %d", OPTS[i].key, *OPTS[i].var);
     }
@@ -230,17 +257,68 @@ static int bind_ui(void)
     return U.ok > 0;
 }
 
+/* UIForm::GetControlById returns slot[-1] (garbage) for an id that isn't there, so look the control up here:
+ * form+0xf8 is the form's control array (form+0x170 slots), a control's id is at +0x80 */
+static void *form_ctl(void *form, int id)
+{
+    uint8_t *f = form;
+    int cnt = EI(f, 0x170);
+    void **arr = *(void ***)(f + 0xf8);
+    for (int i = 0; arr && i < cnt; i++) if (arr[i] && EI((uint8_t *)arr[i], 0x80) == id) return arr[i];
+    return NULL;
+}
+/* How a form gets its controls (Low-Level Engine.dll): UIForm::Open (0x10072834) walks the form's UICDatabase
+ * list (form+0x48 vector, 8-byte {index into sUIControlsArray, control}) and for each builds the control
+ * (UIControlsTable::CreateControl), stores it, calls UIForm::AddControl(control, entry+0x10c group) and sets its
+ * visibility from entry+0x14c. AddControl puts it at form+0xf8[control+0x7c]; the slot index comes from the
+ * entry (+0x114). The slot arrays (form+0xf8 and +0xfc) are allocated in UIForm::Init with form+0x170 slots.
+ * So for the clones: grow both arrays (with the engine's allocator, 0x100847f0, as Init does), give each clone the
+ * next slot, and add them to the form's list with UIForm::AddDatabaseControl. Done once per form object, while
+ * the form is closed. */
+static void *g_patched_form;
+typedef void (TC *AddDb_t)(void *, const void *);
+static void form_patch(void *form)
+{
+    if (form == g_patched_form || g_clone_key[0] < 0) return;
+    HMODULE m = GetModuleHandleA("Low-Level Engine.dll");
+    AddDb_t adddb = (AddDb_t)GetProcAddress(m, "?AddDatabaseControl@UIForm@@QAEXABUUICDatabase@@@Z");
+    void *(*eng_alloc)(size_t) = (void *(*)(size_t))((uint8_t *)m + 0x847f0);
+    size_t n; uint8_t **a = ui_entries(&n);
+    if (!adddb || !a) return;
+    uint8_t *f = form;
+    int cnt = EI(f, 0x170);
+    void **o8 = *(void ***)(f + 0xf8), **oc = *(void ***)(f + 0xfc);
+    void **n8 = eng_alloc((cnt + NOPTS) * 4), **nc = eng_alloc((cnt + NOPTS) * 4);
+    if (!n8 || !nc || !o8 || !oc) return;
+    memcpy(n8, o8, cnt * 4); memcpy(nc, oc, cnt * 4);
+    for (int i = 0; i < NOPTS; i++) { n8[cnt + i] = NULL; nc[cnt + i] = NULL; }
+    *(void ***)(f + 0xf8) = n8; *(void ***)(f + 0xfc) = nc; EI(f, 0x170) = cnt + NOPTS;
+    for (int i = 0; i < NOPTS; i++) {
+        uint8_t *e = a[g_clone_key[i]];
+        EI(e, 0x114) = cnt + i;
+        uint32_t db[2] = {(uint32_t)g_clone_key[i], 0};
+        adddb(form, db);
+    }
+    g_patched_form = form;
+    d9log("ui: Game Settings form %p: %d control slots -> %d, option boxes added to its list", form, cnt, cnt + NOPTS);
+}
+
 /* label and tick for an option box; first: also log what was found */
 static void opt_show(void *form, Opt *o, int first)
 {
-    void *box = U.ctl(form, (unsigned long)o->id);
+    void *box = form_ctl(form, o->id);
     if (!box) { if (first) d9log("ui: option box %d not on the form", o->id); return; }
     int x = *o->var;
+    if (!first && U.text && U.ws && U.wsd) {      /* live relabel (at open the label already came from LoadStringA) */
+        char s[64]; opt_label(o, s, sizeof s);
+        uint8_t w[64] = {0};
+        U.ws(w, s); U.text(box, w, NULL); U.wsd(w);
+    }
     U.set(box, (unsigned char)(x != o->vals[0]));
 }
 static void opt_poll(void *form, Opt *o)
 {
-    void *box = U.ctl(form, (unsigned long)o->id);
+    void *box = form_ctl(form, o->id);
     if (!box) return;
     int c = U.get(box) != 0, want = *o->var != o->vals[0];
     if (c == want) return;
@@ -266,7 +344,8 @@ void uiopts_frame(void)
     void *form = U.form(mgr, 5);
     static int was_up;
     int up = form && U.vis(mgr, form);
-    void *box = up ? U.ctl(form, 3287) : NULL;
+    if (form && !up) form_patch(form);
+    void *box = up ? form_ctl(form, 3287) : NULL;
     if (!box) { was_up = 0; return; }
     if (!was_up) {
         U.set(box, (unsigned char)g_aa_on); was_up = 1; d9log("ui: settings open (form %p), antialiasing box set to %d", form, g_aa_on);
