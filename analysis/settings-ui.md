@@ -169,3 +169,73 @@ Settings breakdown:
 - 3816 for the new boxes column.
 - 799 for the antialiasing box.
 - About 250 elsewhere in the box.
+
+## Water option (`d3d9r/water.c`)
+
+`settings.ini` `water=0` (Classic, the default), `1` (Shader) or `2` (Shader + Reflections). In the menu, the "Water"
+cycle box is on the Hi-Res Filter row of the middle column. `ctl water N` switches it for tests without saving.
+
+### What DrawWater gives us
+
+DrawWater (slot 27, DX7 0x10006fcc) draws the water materials (mesh +0x50) through DrawTerrainMaterial. Each
+material contributes its unclipped list, then its clipped list.
+
+The vertices are already in camera space. TransformToCamera fills them in the mesh's 101x101 window at +0x12ba90:
+- The ripple is a sine of x·y + time on the height, at the engine's water amplitude.
+- Shore vertices dip.
+- The transform used is the viewport's camera transform at +0xf0.
+
+The device transforms are: world identity, view = the y/z swap, projection = the viewport's.
+
+Per vertex we have the camera-space position, the light colour × shade, the alpha (from the triangle, or 1 − shade
+at the shore), the UVs, and, from the vertex's slot in the window, the world grid x/y.
+
+Draw order: the engine draws water after the terrain and before the models (ships are drawn after it), so the
+terrain and sky are already in the frame when the water is drawn.
+
+### Shader mode
+
+Vertex/pixel shaders are compiled at run time with `d3dcompiler_47` as vs_3_0/ps_3_0. The vs_2_0/ps_2_a pair
+compiled but `CreatePixelShader` failed under DXVK.
+
+The shaders draw the same triangles, colours, alphas and texture as classic, so the game's colour and shore
+blending stay. On top of that, the pixel shader adds:
+- normals from three travelling cosine waves over the world grid position (no art);
+- a Fresnel blend (0.12 + 0.55·(1−N·V)^4) toward a reflection colour;
+- a sun highlight from the first enabled directional light.
+
+Fog is passed through the vertex shader's FOG output with the engine's FOGSTART/FOGEND.
+
+### Reflections mode
+
+- Before the water draw, the frame so far is copied at half size into a texture: StretchRect, outside the scene,
+  from `ms_rt` after `ms_gpu` when MSAA is on.
+- The reflected view ray is followed 12 units, projected to the screen, offset by the wave normal, and sampled
+  there.
+- Off-screen samples fade to the sky colour, which is the fog colour, or a pale blue if that colour is dark.
+
+Why screen space: the renderer doesn't drive the scene; the engine sends draw calls after doing its own CPU culling
+for its camera. A mirrored re-render would mean recording the frame's terrain and model calls and replaying them
+with a mirrored view, and the culled set would still be the wrong one. A sky-only environment adds little,
+because the camera looks down. The frame copy reflects what is near the water on screen (shore, buildings), at the
+cost of a half-size copy each frame. Models drawn after the water (ships, units) don't appear in it.
+
+### Compatibility
+
+- Classic runs no new code: DrawWater only tests `g_opt_water`.
+- The frame copy and shaders are released on device reset and loss (`try_reset`), and on device creation. The
+  gamma pass's copy texture is now released before Reset too; it wasn't before.
+- Gamma, frame cap and MSAA are unaffected. The water draw calls `ms_gpu` like every other draw.
+
+### Measured
+
+A/B save, 1920x1080, vsync 144 Hz: 6.9 ms/frame in every mode. Time outside Present was 3.0–3.1 ms (classic),
+2.97 ms (shader) and 3.0 ms (reflections), so the cost doesn't show next to the vsync wait.
+
+Screenshots:
+- `re-work/shots/w3/{classic,shader,refl}.png`: the first tuning.
+- `re-work/shots/wab-d9/{shader,refl}.png`: finer waves, with the Alliances dialog left open over part of the
+  view.
+- `re-work/shots/wab-d9/__wait/settings.png`: the Water box.
+
+Ships on the water look the same in every mode, because they are drawn after it.

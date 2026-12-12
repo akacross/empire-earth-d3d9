@@ -67,8 +67,8 @@ antialiasing=1
 antialiasing_samples=4   ; 2 to 16, as far as the card supports
 ```
 
-Four more options are in the same screen, in the middle of the Model Detail / Effect Detail box:
-**Borderless Window**, **Frame Cap**, **Anisotropic Filter** and **Gamma**. A multi-value option moves to its next
+Five more options are in the same screen, in the middle of the Model Detail / Effect Detail box:
+**Borderless Window**, **Frame Cap**, **Anisotropic Filter**, **Water** and **Gamma**. A multi-value option moves to its next
 value with each click, and its label shows the value. Each applies at once and is saved in the same file. All are
 off by default, which renders exactly as before.
 
@@ -76,6 +76,7 @@ off by default, which renders exactly as before.
 borderless=0     ; 1: a windowed game becomes a borderless window covering the monitor
 frame_cap=0      ; 0 off, or a frame rate limit (60, 75, 120, 144, 240 in the menu; any 20..1000 here)
 anisotropy=0     ; 0 off, 2, 4, 8 or 16
+water=0          ; 0 classic, 1 shader water (waves, sun glints, Fresnel), 2 also screen-space reflections
 gamma=100        ; 100 = 1.0; 80..140 in the menu (a shader pass; needs d3dcompiler_47.dll, part of Windows 10+ and Proton)
 ```
 
