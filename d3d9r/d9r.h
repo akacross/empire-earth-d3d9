@@ -292,11 +292,14 @@ extern EngineFns E;
 
 /* msaa.c */
 extern int g_msaa_want;
-extern int g_opt_af, g_opt_cap, g_opt_gamma, g_opt_borderless;
+extern int g_opt_af, g_opt_cap, g_opt_gamma, g_opt_borderless, g_opt_scale;
 int opt_minfilter(DevState *s, DWORD stage, DWORD d7v, DWORD *min9);
 void opt_cap_wait(void);
 void opt_frame(DevState *s);
 void opt_device_reset(void);
+void gamma_pre_present(DevState *s);
+void gamma_post_present(DevState *s);
+void gamma_device_gone(void);
 void ms_gpu_(DevState *s);
 void ms_read_(DevState *s);
 static inline void ms_gpu(DevState *s) { if (s->ms_rt) ms_gpu_(s); }            /* before drawing */

@@ -2,15 +2,14 @@
  * Every option's off value leaves the DX7 1:1 path untouched: nothing here runs until an option is turned on.
  *   anisotropy  0 (off) / 2 / 4 / 8 / 16: linear and anisotropic minification become anisotropic at that level
  *   frame_cap   0 (off) / fps: Present waits until 1/cap s after the previous one (on top of vsync, if on)
- *   gamma       100 (off) = 1.0: IDirect3DDevice9::SetGammaRamp. NOT VISIBLE YET: the device is always windowed
- *               and DXVK (like Windows) ignores the ramp for windowed swap chains (measured: desktop capture
- *               mean 0.2858 = back buffer 0.2857 at gamma 1.4). Needs a post pass (pixel shader) instead.
+ *   gamma       100 (off) = 1.0: a pixel-shader post pass before Present (gamma.c); SetGammaRamp is ignored
+ *               for windowed swap chains
  *   borderless  0 / 1: a captioned (windowed) game window becomes a borderless one covering its monitor,
  *               with the frame scaled on Present */
 #include "d9r.h"
 #include <math.h>
 
-int g_opt_af, g_opt_cap, g_opt_gamma = 100, g_opt_borderless;
+int g_opt_af, g_opt_cap, g_opt_gamma = 100, g_opt_borderless, g_opt_scale = 100;
 
 /* ---- anisotropic filtering (d3d7shim.c calls opt_minfilter for stage state 17) */
 static int g_af_applied;                          /* level last given to the samplers, 0 = DX7's state */
@@ -54,23 +53,7 @@ void opt_cap_wait(void)
     } else last = now;
 }
 
-/* ---- gamma */
-static int g_gamma_applied = 100;
-static void gamma_frame(DevState *s)
-{
-    if (g_gamma_applied == g_opt_gamma) return;
-    D3DGAMMARAMP r;
-    double g = g_opt_gamma / 100.0;
-    for (int i = 0; i < 256; i++) {
-        double v = pow(i / 255.0, 1.0 / g) * 65535.0 + 0.5;
-        WORD w = (WORD)(v > 65535 ? 65535 : v);
-        r.red[i] = r.green[i] = r.blue[i] = w;
-    }
-    IDirect3DDevice9_SetGammaRamp(s->dev, 0, D3DSGR_NO_CALIBRATION, &r);
-    d9log("options: gamma %.2f", g);
-    g_gamma_applied = g_opt_gamma;
-}
-void opt_device_reset(void) { g_gamma_applied = 100; g_af_applied = 0; }   /* a new device starts at DX7's state */
+void opt_device_reset(void) { g_af_applied = 0; gamma_device_gone(); }   /* a new device starts at DX7's state */
 
 /* ---- borderless */
 void d9_set_window_hold(HWND h, int cx, int cy, int fit);
@@ -108,6 +91,5 @@ void opt_frame(DevState *s)
 {
     if (!s->dev) return;
     af_frame(s);
-    gamma_frame(s);
     borderless_frame(s);
 }

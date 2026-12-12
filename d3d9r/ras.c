@@ -659,7 +659,9 @@ long TC SLOT(ras, 66)(void *self, unsigned long id)                      /* Show
     EnterCriticalSection(&R->cs);
     ms_read(s);
     opt_cap_wait();
+    gamma_pre_present(s);
     HRESULT hr = IDirect3DDevice9_Present(s->dev, NULL, NULL, NULL, NULL);
+    gamma_post_present(s);
     ms_frame(s);
     opt_frame(s);
     s->frame_open = 0;
