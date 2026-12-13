@@ -498,7 +498,7 @@ static int do_reset(Ras *r, unsigned long id)
     DevState *s = dst(r, id);
     HRESULT hr;
     ms_drop(s);
-    gamma_device_gone(); water_device_gone();     /* their DEFAULT-pool textures must go before Reset */
+    gamma_device_gone(); water_device_gone(); textblend_device_gone(); text_cache_flush();   /* their DEFAULT-pool textures must go before Reset */
     if (s->back->d3dsurf) { IDirect3DSurface9_Release(s->back->d3dsurf); s->back->d3dsurf = NULL; }
     if (s->txt_tex) { IDirect3DTexture9_Release(s->txt_tex); s->txt_tex = NULL; s->txt_w = s->txt_h = 0; }
     surf_drop_rts();
@@ -652,6 +652,7 @@ void ctl_hook(DevState *s)
         else if (!strcmp(cmd, "msaa")) { g_msaa_want = (int)a; continue; }   /* test: switch MSAA without the menu */
         else if (!strncmp(cmd, "w3", 2) && cmd[2] == '_') { water3_ctl(cmd + 3, (int)a); continue; }
         else if (!strcmp(cmd, "water")) { g_opt_water = (int)a; d9log("ctl: water %d", g_opt_water); continue; }   /* test: water mode, not saved */
+        else if (!strcmp(cmd, "textblend")) { extern int g_textblend; g_textblend = (int)a; d9log("ctl: textblend %d", g_textblend); continue; }   /* test: GDI text blend on/off */
         else if (!strcmp(cmd, "ui")) { extern int uiopts_apply(void); uiopts_apply(); continue; }
         else if (!strcmp(cmd, "char")) { PostMessageA(s->hwnd, WM_CHAR, (WPARAM)a, 1); resume = now + 60; }   /* text fields */
         else if (!strcmp(cmd, "wait")) resume = now + (DWORD)a;
@@ -1050,6 +1051,7 @@ static void draw_tris(DevState *s, const uint16_t *idx, UINT nidx, const Vtx *v,
     }
     IDirect3DDevice9_SetFVF(s->dev, VTX_FVF);
     if (wdefer(s, D3DPT_TRIANGLELIST, v, nv, idx, nidx / 3)) return;   /* Source water: an on-top overlay, after the water */
+    ck_probe(s, "polygons");
     ms_gpu(s);
     IDirect3DDevice9_DrawIndexedPrimitiveUP(s->dev, D3DPT_TRIANGLELIST, 0, nv, nidx / 3, idx, D3DFMT_INDEX16, v, sizeof(Vtx));
 }
@@ -1357,6 +1359,308 @@ static inline uint32_t over(uint32_t dst, uint32_t rgb, uint32_t a)   /* straigh
     return out;
 }
 
+int g_textblend = -1;                             /* -1: read D9R_TEXTBLEND; ctl textblend 0|1 */
+/* once: gdi_aa_pixel (textblend.c) against what Wine's GDI itself writes over a varied background */
+static void text_selftest(HFONT f)
+{
+    enum { W = 200, H = 18 };
+    if (!scratch(W, H)) return;
+    HGDIOBJ of = SelectObject(g_tdc, f);
+    SetBkMode(g_tdc, TRANSPARENT);
+    SetTextAlign(g_tdc, TA_TOP | TA_LEFT);
+    static const char str[] = "Wg Test 0123 ABC xyz &%";
+    static uint8_t lv[W * H];
+    for (int y = 0; y < H; y++) memset(g_tbits + y * g_tw, 0, W * 4);
+    SetTextColor(g_tdc, RGB(255, 255, 255));
+    ExtTextOutA(g_tdc, 2, 1, 0, NULL, str, sizeof str - 1, NULL);
+    GdiFlush();
+    int unknown = 0;
+    for (int y = 0; y < H; y++) for (int x = 0; x < W; x++) {
+        uint32_t c = g_tbits[y * g_tw + x];
+        int l = gdi_level((uint8_t)c);
+        if (l < 0 || ((c >> 8) & 255) != (c & 255) || ((c >> 16) & 255) != (c & 255)) { unknown++; l = 0; }
+        lv[y * W + x] = (uint8_t)l;
+    }
+    static const COLORREF cols[4] = {RGB(200, 60, 130), RGB(0, 0, 0), RGB(255, 200, 0), RGB(255, 255, 255)};
+    int total = 0, bad = 0; char first[160] = "";
+    for (int k = 0; k < 4; k++) {
+        for (int y = 0; y < H; y++) for (int x = 0; x < W; x++)
+            g_tbits[y * g_tw + x] = ((x * 37 + y * 11) & 255) << 16 | ((x * 5 + y * 53 + 100) & 255) << 8 | ((x * 91 + y * 7) & 255);
+        SetTextColor(g_tdc, cols[k]);
+        ExtTextOutA(g_tdc, 2, 1, 0, NULL, str, sizeof str - 1, NULL);
+        GdiFlush();
+        uint32_t text = (uint32_t)GetRValue(cols[k]) << 16 | (uint32_t)GetGValue(cols[k]) << 8 | GetBValue(cols[k]);
+        for (int y = 0; y < H; y++) for (int x = 0; x < W; x++) {
+            uint32_t bgp = ((x * 37 + y * 11) & 255) << 16 | ((x * 5 + y * 53 + 100) & 255) << 8 | ((x * 91 + y * 7) & 255);
+            uint32_t want = gdi_aa_pixel(bgp, text, lv[y * W + x]), got = g_tbits[y * g_tw + x] & 0xffffff;
+            total++;
+            if (want != got && !bad++)
+                snprintf(first, sizeof first, "; first difference at %d,%d level %d over %06x: Wine %06x, ours %06x",
+                         x, y, lv[y * W + x], bgp, got, want);
+        }
+    }
+    SelectObject(g_tdc, of);
+    d9log("text self-test: %d of %d pixels as Wine's GDI draws them, %d unexpected levels%s", total - bad, total, unknown, first);
+}
+
+/* Glyph levels per pixel, up to two: where glyphs overlap, GDI blends the later glyph over the earlier one. */
+static uint8_t *g_l1, *g_l2; static size_t g_lcap;
+
+/* can any glyph of this font reach into its neighbour's cell (negative A or C width)? cached per font */
+static struct FontAbc { HFONT f; int have; int16_t a[256], ab[256], c[256]; } g_fabc[16];   /* A, A + B, C */
+static struct FontAbc *font_abc(HFONT hf)
+{
+    static int next;
+    for (int k = 0; k < 16; k++) if (g_fabc[k].f == hf) return &g_fabc[k];
+    struct FontAbc *c = &g_fabc[next++ & 15];
+    c->f = hf; c->have = 0;
+    ABC abc[256];
+    HGDIOBJ of = SelectObject(g_tdc, hf);
+    if (GetCharABCWidthsA(g_tdc, 0, 255, abc)) {
+        c->have = 1;
+        for (int i = 0; i < 256; i++) {
+            c->a[i] = (int16_t)abc[i].abcA; c->ab[i] = (int16_t)(abc[i].abcA + (int)abc[i].abcB); c->c[i] = (int16_t)abc[i].abcC;
+        }
+    }
+    SelectObject(g_tdc, of);
+    return c;
+}
+static int font_overhangs(HFONT hf, const char *str, int len)
+{
+    struct FontAbc *c = font_abc(hf);
+    if (!c->have) return 0;
+    for (int i = 0; i < len; i++) {
+        uint8_t ch = (uint8_t)str[i];
+        if ((c->a[ch] < 0 && i > 0) || (c->c[ch] < 0 && i < len - 1)) return 1;
+    }
+    return 0;
+}
+
+/* levels from the whole-string render in the scratch; 0 if a value isn't a single glyph's level */
+static int levels_from_scratch(int w, int h)
+{
+    for (int yy = 0; yy < h; yy++)
+        for (int xx = 0; xx < w; xx++) {
+            int l = gdi_level((uint8_t)g_tbits[yy * g_tw + xx]);
+            if (l < 0) return 0;
+            g_l1[yy * w + xx] = (uint8_t)(l < 2 ? 0 : l);
+        }
+    memset(g_l2, 0, (size_t)w * h);
+    return 1;
+}
+
+/* levels glyph by glyph, each at its pen position as ExtTextOut places it; 0 if three glyphs meet on a pixel */
+static int levels_per_glyph(HFONT hf, const char *str, int len, int w, int h, int px, int py)
+{
+    static INT dx[1024];
+    if (len > 1024) return 0;
+    HGDIOBJ of = SelectObject(g_tdc, hf);
+    SIZE tot;
+    int ok = GetTextExtentExPointA(g_tdc, str, len, 0, NULL, dx, &tot);
+    memset(g_l1, 0, (size_t)w * h); memset(g_l2, 0, (size_t)w * h);
+    struct FontAbc *fa = font_abc(hf);
+    for (int i = 0; ok && i < len; i++) {
+        int pen = px + (i ? dx[i - 1] : 0), x0 = 0, x1 = w;
+        if (fa->have) {                                    /* only this glyph's columns, with a margin */
+            uint8_t ch = (uint8_t)str[i];
+            x0 = pen + (fa->a[ch] < 0 ? fa->a[ch] : 0) - 2;
+            x1 = pen + (fa->ab[ch] > dx[i] - (i ? dx[i - 1] : 0) ? fa->ab[ch] : dx[i] - (i ? dx[i - 1] : 0)) + 3;
+            if (x0 < 0) x0 = 0;
+            if (x1 > w) x1 = w;
+        }
+        for (int yy = 0; yy < h; yy++) memset(g_tbits + yy * g_tw + x0, 0, (x1 - x0) * 4);
+        ExtTextOutA(g_tdc, pen, py, 0, NULL, str + i, 1, NULL);
+        GdiFlush();
+        for (int yy = 0; ok && yy < h; yy++)
+            for (int xx = x0; xx < x1; xx++) {
+                uint8_t v = (uint8_t)g_tbits[yy * g_tw + xx];
+                if (!v) continue;
+                int l = gdi_level(v), j = yy * w + xx;
+                if (l < 0) { ok = 0; break; }
+                if (l < 2) continue;
+                if (!g_l1[j]) g_l1[j] = (uint8_t)l;
+                else if (!g_l2[j]) g_l2[j] = (uint8_t)l;
+                else { ok = 0; break; }
+            }
+    }
+    SelectObject(g_tdc, of);
+    return ok;
+}
+
+/* the whole string, white on black, at px,py in the scratch */
+static void text_render(HFONT hf, const char *str, int len, int w, int h, int px, int py)
+{
+    HGDIOBJ of = SelectObject(g_tdc, hf);
+    for (int yy = 0; yy < h; yy++) memset(g_tbits + yy * g_tw, 0, w * 4);
+    SetBkMode(g_tdc, TRANSPARENT);
+    SetTextColor(g_tdc, RGB(255, 255, 255));
+    SetTextAlign(g_tdc, TA_TOP | TA_LEFT);
+    ExtTextOutA(g_tdc, px, py, 0, NULL, str, len, NULL);
+    GdiFlush();
+    SelectObject(g_tdc, of);
+}
+
+/* The glyph levels of the string in the scratch (rendered white on black at px,py) into g_l1/g_l2: from the scratch
+   itself when no glyph can overlap another, else glyph by glyph, checked against the whole-string render.
+   0: not possible; the scratch still holds the whole string for the approximate blend. */
+static int text_levels(HFONT hf, const char *str, int len, int w, int h, int px, int py)
+{
+    size_t need = (size_t)w * h;
+    if (need > g_lcap) {
+        free(g_l1); free(g_l2);
+        g_l1 = malloc(need); g_l2 = malloc(need);
+        if (!g_l1 || !g_l2) { free(g_l1); free(g_l2); g_l1 = g_l2 = NULL; g_lcap = 0; return 0; }
+        g_lcap = need;
+    }
+    if (!font_overhangs(hf, str, len) && levels_from_scratch(w, h)) return 1;
+    static unsigned nglyph; static int nbad;
+    static uint8_t *ref; static size_t refcap;
+    if (need > refcap) { free(ref); ref = malloc(need); refcap = ref ? need : 0; if (!ref) return 0; }
+    for (int yy = 0; yy < h; yy++) for (int xx = 0; xx < w; xx++) ref[yy * w + xx] = (uint8_t)g_tbits[yy * g_tw + xx];
+    int ok = levels_per_glyph(hf, str, len, w, h, px, py), bad = 0;
+    for (size_t j = 0; ok && j < need; j++)
+        if ((uint8_t)gdi_aa_pixel(gdi_aa_pixel(0, 0xffffff, g_l1[j]), 0xffffff, g_l2[j]) != ref[j]) { bad = 1; ok = 0; }
+    if (!(nglyph++ % 2000) || (bad && nbad++ < 5))
+        d9log("text: %u strings with overlapping glyphs so far (\"%.40s\"%s)", nglyph, str,
+              ok ? "" : bad ? ": glyph levels don't add up to GDI's string, approximate" : ": three glyphs on a pixel, approximate");
+    if (!ok) for (int yy = 0; yy < h; yy++) for (int xx = 0; xx < w; xx++) g_tbits[yy * g_tw + xx] = ref[yy * w + xx] * 0x010101u;
+    return ok;
+}
+
+/* levels and extents per (font, string): menus and the HUD draw the same strings every frame */
+typedef struct TextLv {
+    struct TextLv *next;
+    const void *font; HFONT hf; int len, mlen, w, h; SIZE sz, msz;
+    uint8_t *l1, *l2; char str[1];
+} TextLv;
+static TextLv *g_tlv[2048]; static size_t g_tlv_bytes; static unsigned g_tlv_n;
+static unsigned tlv_hash(const void *font, HFONT hf, const char *str, int len, int mlen)
+{
+    uint32_t hsh = 2166136261u ^ (uint32_t)(uintptr_t)font ^ (uint32_t)(uintptr_t)hf * 31u ^ (uint32_t)mlen * 131u;
+    for (int i = 0; i < len; i++) hsh = (hsh ^ (uint8_t)str[i]) * 16777619u;
+    return hsh & 2047;
+}
+static void tlv_flush(void)
+{
+    for (int i = 0; i < 2048; i++) while (g_tlv[i]) { TextLv *n = g_tlv[i]->next; free(g_tlv[i]); g_tlv[i] = n; }
+    g_tlv_bytes = 0; g_tlv_n = 0;
+}
+static TextLv *tlv_find(const void *font, HFONT hf, const char *str, int len, int mlen)
+{
+    for (TextLv *e = g_tlv[tlv_hash(font, hf, str, len, mlen)]; e; e = e->next)
+        if (e->font == font && e->hf == hf && e->len == len && e->mlen == mlen && !memcmp(e->str, str, len)) return e;
+    return NULL;
+}
+static TextLv *tlv_add(const void *font, HFONT hf, const char *str, int len, int mlen, int w, int h, SIZE sz, SIZE msz)
+{
+    size_t n = (size_t)w * h, bytes = sizeof(TextLv) + len + 2 * n;
+    if (g_tlv_bytes + bytes > (16u << 20) || g_tlv_n >= 8192) tlv_flush();   /* the HUD's changing numbers fill it slowly */
+    TextLv *e = malloc(bytes);
+    if (!e) return NULL;
+    e->font = font; e->hf = hf; e->len = len; e->mlen = mlen; e->w = w; e->h = h; e->sz = sz; e->msz = msz;
+    memcpy(e->str, str, len);
+    e->l1 = (uint8_t *)e->str + len; e->l2 = e->l1 + n;
+    memcpy(e->l1, g_l1, n); memcpy(e->l2, g_l2, n);
+    unsigned k = tlv_hash(font, hf, str, len, mlen);
+    e->next = g_tlv[k]; g_tlv[k] = e;
+    g_tlv_bytes += bytes; g_tlv_n++;
+    return e;
+}
+/* fonts can be recreated across a reset: drop everything keyed by font */
+void text_cache_flush(void)
+{
+    tlv_flush();
+    memset(g_fabc, 0, sizeof g_fabc);
+}
+static int textblend_on(void)
+{
+    if (g_textblend < 0) {
+        char e[4] = ""; GetEnvironmentVariableA("D9R_TEXTBLEND", e, sizeof e); g_textblend = e[0] != '0';
+        if (!g_textblend) d9log("D9R_TEXTBLEND=0: approximate text edges");
+    }
+    return g_textblend;
+}
+
+/* The string's glyph levels (white on black in the scratch DIB, w x h, the string at px,py) drawn at qx,qy on the
+   back buffer with GDI's own blend (textblend.c). 0: not available here, use the approximate blend. */
+static int text_gdi_blend(Ras *r, DevState *s, int w, int h, int qx, int qy, int px, int py, SIZE sz,
+                          uint32_t fg, uint32_t bg, uint32_t shc, int opaque, int shadow, const GERect *clip,
+                          const uint8_t *l1, const uint8_t *l2)
+{
+    RECT q = {qx, qy, qx + w, qy + h}, cr, v = {0, 0, (LONG)s->bbw, (LONG)s->bbh};
+    if (clip) {
+        RECT c = { (LONG)floorf(clip->left), (LONG)floorf(clip->top), (LONG)floorf(clip->right), (LONG)floorf(clip->bottom) };
+        if (!IntersectRect(&v, &v, &c)) return 1;
+    }
+    if (!IntersectRect(&cr, &q, &v)) return 1;           /* nothing of it visible */
+    IDirect3DVertexShader9 *vs; IDirect3DPixelShader9 *ps; IDirect3DTexture9 *copy; UINT cw, ch;
+    if (!textblend_ready(s, cr.right - cr.left, cr.bottom - cr.top, &vs, &ps, &copy, &cw, &ch)) return 0;
+    D3DLOCKED_RECT lr;
+    if (FAILED(IDirect3DTexture9_LockRect(s->txt_tex, 0, &lr, NULL, D3DLOCK_DISCARD))) return 0;
+    for (int yy = 0; yy < h; yy++) {
+        uint32_t *o = (uint32_t *)((uint8_t *)lr.pBits + yy * lr.Pitch);
+        const uint8_t *a = l1 + yy * w, *b = l2 + yy * w;
+        for (int xx = 0; xx < w; xx++)          /* r, g: ramp[l], ramp[16 - l] of the first glyph; b, a: of the second */
+            o[xx] = (uint32_t)g_gdi_ramp[16 - b[xx]] << 24 | (uint32_t)g_gdi_ramp[a[xx]] << 16 |
+                    (uint32_t)g_gdi_ramp[16 - a[xx]] << 8 | g_gdi_ramp[b[xx]];
+    }
+    IDirect3DTexture9_UnlockRect(s->txt_tex, 0);
+
+    /* the pixels under the string, as GDI would find them */
+    IDirect3DSurface9 *cs = NULL, *src;
+    IDirect3DTexture9_GetSurfaceLevel(copy, 0, &cs);
+    if (s->ms_rt) { ms_gpu(s); src = s->ms_rt; }
+    else src = s->back->d3dsurf;
+    RECT to = {0, 0, cr.right - cr.left, cr.bottom - cr.top};
+    LONGLONG tc = prof_now();
+    HRESULT hr = IDirect3DDevice9_StretchRect(s->dev, src, &cr, cs, &to, D3DTEXF_POINT);   /* inside the scene: fine on DXVK */
+    prof_add(P_TEXTCOPY, tc, 1);
+    IDirect3DSurface9_Release(cs);
+    if (FAILED(hr)) { static int n; if (!n++) d9log("text: copy under the string failed %08lx", hr); return 0; }
+
+    IDirect3DDevice9 *d = s->dev;
+    Saved sv;
+    overlay_begin(s, &sv, s->txt_tex, FALSE, FALSE, FALSE);
+    IDirect3DVertexShader9 *ovs = NULL; IDirect3DPixelShader9 *ops = NULL; IDirect3DBaseTexture9 *ot1 = NULL; DWORD os1[5];
+    IDirect3DDevice9_GetVertexShader(d, &ovs);
+    IDirect3DDevice9_GetPixelShader(d, &ops);
+    IDirect3DDevice9_GetTexture(d, 1, &ot1);
+    for (int i = 0; i < 5; i++) IDirect3DDevice9_GetSamplerState(d, 1, SAVE_SAMP[i], &os1[i]);
+    IDirect3DDevice9_SetTexture(d, 1, (IDirect3DBaseTexture9 *)copy);
+    IDirect3DDevice9_SetSamplerState(d, 1, D3DSAMP_MINFILTER, D3DTEXF_POINT);
+    IDirect3DDevice9_SetSamplerState(d, 1, D3DSAMP_MAGFILTER, D3DTEXF_POINT);
+    IDirect3DDevice9_SetSamplerState(d, 1, D3DSAMP_MIPFILTER, D3DTEXF_NONE);
+    IDirect3DDevice9_SetSamplerState(d, 1, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP);
+    IDirect3DDevice9_SetSamplerState(d, 1, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
+    IDirect3DDevice9_SetVertexShader(d, vs);
+    IDirect3DDevice9_SetPixelShader(d, ps);
+    float vc[4] = {2.0f / (float)s->bbw, -2.0f / (float)s->bbh, 0, 0};
+    IDirect3DDevice9_SetVertexShaderConstantF(d, 0, vc, 1);
+#define C3(c) (float)(((c) >> 16) & 255), (float)(((c) >> 8) & 255), (float)((c) & 255)
+    float pc[7][4] = {
+        {(float)s->txt_w, (float)s->txt_h, 1.0f / (float)s->txt_w, 1.0f / (float)s->txt_h},
+        {(float)(cr.left - qx), (float)(cr.top - qy), 1.0f / (float)cw, 1.0f / (float)ch},
+        {C3(fg), (float)opaque}, {C3(bg), (float)shadow}, {C3(shc), 0},
+        {(float)px, (float)py, (float)(px + sz.cx), (float)(py + sz.cy)},
+        {(float)(px + 1), (float)(py + 1), (float)(px + 1 + sz.cx), (float)(py + 1 + sz.cy)},
+    };
+#undef C3
+    IDirect3DDevice9_SetPixelShaderConstantF(d, 0, pc[0], 7);
+    IDirect3DDevice9_SetScissorRect(d, &cr);                 /* only where the copy is */
+    IDirect3DDevice9_SetRenderState(d, D3DRS_SCISSORTESTENABLE, TRUE);
+    overlay_quad(s, (float)qx, (float)qy, (float)w, (float)h, (float)w / s->txt_w, (float)h / s->txt_h);
+    IDirect3DDevice9_SetVertexShader(d, ovs);
+    IDirect3DDevice9_SetPixelShader(d, ops);
+    if (ovs) IDirect3DVertexShader9_Release(ovs);
+    if (ops) IDirect3DPixelShader9_Release(ops);
+    IDirect3DDevice9_SetTexture(d, 1, ot1);
+    if (ot1) IDirect3DBaseTexture9_Release(ot1);
+    for (int i = 0; i < 5; i++) IDirect3DDevice9_SetSamplerState(d, 1, SAVE_SAMP[i], os1[i]);
+    overlay_end(s, &sv);
+    s->tex_bound = (void *)-1;
+    return 1;
+}
+
 /* text on the back buffer without touching its DC: GDI into the scratch DIB, then a textured quad */
 static long text_overlay(Ras *r, DevState *s, uint8_t *t, const GERect *clip)
 {
@@ -1366,26 +1670,31 @@ static long text_overlay(Ras *r, DevState *s, uint8_t *t, const GERect *clip)
     int len = *(int *)(t + 0x38), mlen = *(int *)(t + 0x3c);
     if (!font || !str || len <= 0) return GE_OK;
     if (!scratch(16, 16)) return GE_FAIL;
-    HGDIOBJ of = SelectObject(g_tdc, *(HFONT *)(font + 0x18));
+    static int selftest;
+    HFONT hf = *(HFONT *)(font + 0x18);
+    if (!selftest) { selftest = 1; text_selftest(hf); }
+    const int PX = 4, PY = 1;                      /* room for overhang and the 1-pixel shadow */
+    int on = textblend_on(), rendered = 0, w, h;
     SIZE msz = {0}, sz = {0};
-    GetTextExtentPoint32A(g_tdc, str, mlen, &msz);
-    GetTextExtentPoint32A(g_tdc, str, len, &sz);
+    TextLv *e = on ? tlv_find(font, hf, str, len, mlen) : NULL;
+    if (e) { sz = e->sz; msz = e->msz; w = e->w; h = e->h; }
+    else {
+        HGDIOBJ of = SelectObject(g_tdc, hf);
+        GetTextExtentPoint32A(g_tdc, str, mlen, &msz);
+        GetTextExtentPoint32A(g_tdc, str, len, &sz);
+        SelectObject(g_tdc, of);
+        w = sz.cx + 2 * PX + 1; h = sz.cy + 2 * PY + 1;
+        if (w > 4096) w = 4096;
+    }
+    if (!scratch(w, h) || !text_tex(s, w, h)) return GE_FAIL;
+    if (!e) {
+        text_render(hf, str, len, w, h, PX, PY); rendered = 1;
+        if (on && text_levels(hf, str, len, w, h, PX, PY)) e = tlv_add(font, hf, str, len, mlen, w, h, sz, msz);
+    }
     float x = tf[0], y = tf[1];
     uint32_t al = *(uint32_t *)(t + 0x48);
     if (al == 1) x -= (float)(msz.cx / 2);
     else if (al == 2) x -= (float)msz.cx;
-    const int PX = 4, PY = 1;                      /* room for overhang and the 1-pixel shadow */
-    int w = sz.cx + 2 * PX + 1, h = sz.cy + 2 * PY + 1;
-    if (w > 4096) w = 4096;
-    if (!scratch(w, h) || !text_tex(s, w, h)) { SelectObject(g_tdc, of); return GE_FAIL; }
-    SelectObject(g_tdc, *(HFONT *)(font + 0x18));
-    for (int yy = 0; yy < h; yy++) memset(g_tbits + yy * g_tw, 0, w * 4);
-    SetBkMode(g_tdc, TRANSPARENT);
-    SetTextColor(g_tdc, RGB(255, 255, 255));
-    SetTextAlign(g_tdc, TA_TOP | TA_LEFT);
-    ExtTextOutA(g_tdc, PX, PY, 0, NULL, str, len, NULL);
-    GdiFlush();
-    SelectObject(g_tdc, of);
 
 #define T8(x) ((uint32_t)(int)((x) * 255.0f) & 0xff)   /* DX7 0x10003328: __ftol, each byte masked (as RGB() does) */
     uint32_t fg = T8(tf[5]) << 16 | T8(tf[6]) << 8 | T8(tf[7]);
@@ -1394,6 +1703,10 @@ static long text_overlay(Ras *r, DevState *s, uint8_t *t, const GERect *clip)
     int opaque = !t[0x4c];
     int shadow = (*(uint32_t *)(font + 0x20) & 0x10) != 0;
     uint32_t shc = tf[5] + tf[6] + tf[7] <= 0.1f ? 0xffffff : 0x000000;   /* DX7: white shadow only under near-black text */
+    int qx = (int)x - PX, qy = (int)y - PY;       /* DX7: ExtTextOutA at __ftol(x), __ftol(y) */
+    if (e && text_gdi_blend(r, s, w, h, qx, qy, PX, PY, sz, fg, bg, shc, opaque, shadow, clip, e->l1, e->l2))
+        return GE_OK;
+    if (!rendered) text_render(hf, str, len, w, h, PX, PY);
 
     D3DLOCKED_RECT lr;
     if (FAILED(IDirect3DTexture9_LockRect(s->txt_tex, 0, &lr, NULL, D3DLOCK_DISCARD))) return GE_FAIL;
@@ -1437,7 +1750,7 @@ static long text_overlay(Ras *r, DevState *s, uint8_t *t, const GERect *clip)
         IDirect3DDevice9_SetScissorRect(s->dev, &sc);
         IDirect3DDevice9_SetRenderState(s->dev, D3DRS_SCISSORTESTENABLE, TRUE);
     }
-    overlay_quad(s, floorf(x) - PX, floorf(y) - PY, (float)w, (float)h, (float)w / s->txt_w, (float)h / s->txt_h);
+    overlay_quad(s, (float)qx, (float)qy, (float)w, (float)h, (float)w / s->txt_w, (float)h / s->txt_h);
     overlay_end(s, &sv);
     s->tex_bound = (void *)-1;
     return GE_OK;

@@ -46,6 +46,17 @@ void d7_apply_colorkey(DevState *s, int tex_has_ck)
     g_last_ck = tex_has_ck;
     apply_alpha(s, tex_has_ck);
 }
+/* A keyed texture drawn with COLORKEYENABLE off while alpha blending or the alpha test is on is the one case where
+   our upload (keyed texels baked to alpha 0) and DX7 (keyed texels keep their own alpha) give different pixels.
+   Logs the first such draws per site. */
+void ck_probe(DevState *s, const char *site)
+{
+    if (!g_last_ck || s->colorkey_rs || !(s->rs[27] || s->rs[15])) return;
+    static int n;
+    if (n++ >= 12) return;
+    d9log("colour key probe (%s): keyed texture with COLORKEYENABLE off, blend %lu (%lu/%lu), alpha test %lu (func %lu ref %lu)",
+          site, s->rs[27], s->rs[19], s->rs[20], s->rs[15], s->rs[25], s->rs[24]);
+}
 
 void d7_rs(DevState *s, DWORD st, DWORD v)
 {

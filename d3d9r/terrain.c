@@ -293,6 +293,7 @@ long TC SLOT(ras, 80)(void *self, void *vp, uint8_t *list, unsigned long id)
         }
         if (n) {
             if (g_opt_water >= 3 && g_wrec_terrain) wrec_draw(s, 0, g_vb, n, NULL, n / 3);
+            ck_probe(s, "terrain");
             ms_gpu(s);
             hr = IDirect3DDevice9_DrawPrimitiveUP(s->dev, D3DPT_TRIANGLELIST, n / 3, g_vb, sizeof(Vtx));
             n = 0;

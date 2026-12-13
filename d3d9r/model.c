@@ -190,6 +190,7 @@ long TC SLOT(ras, 75)(void *self, uint8_t *m, unsigned long id, float lod_scale,
                 if (!g_wsky && wdefer(s, D3DPT_TRIANGLELIST, v, U(mat, 0x38), pa->idx + p0 * 3, np)) continue;   /* an on-top overlay: after the water */
             }
             if (g_w3hide && !g_wsky) continue;
+            ck_probe(s, "model");
             ms_gpu(s);
             HRESULT hr = IDirect3DDevice9_DrawIndexedPrimitiveUP(s->dev, D3DPT_TRIANGLELIST, 0, U(mat, 0x38), np,
                                                                  pa->idx + p0 * 3, D3DFMT_INDEX16, v, sizeof(Vtx));

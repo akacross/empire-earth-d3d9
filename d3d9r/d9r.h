@@ -207,7 +207,7 @@ static inline uint32_t d7_c255(float f)
 }
 
 /* per-frame timing probes (main.c): logged once a second when frames are slow */
-enum { P_UPLOAD, P_CPUBLIT, P_GPUBLIT, P_LOCKBACK, P_DCBACK, P_TEXT, P_PRESENT, P_FILL, P_MODEL, P_CLEAR, P_ZCLEAR, P_NCAT };
+enum { P_UPLOAD, P_CPUBLIT, P_GPUBLIT, P_LOCKBACK, P_DCBACK, P_TEXT, P_PRESENT, P_FILL, P_MODEL, P_CLEAR, P_ZCLEAR, P_TEXTCOPY, P_NCAT };
 LONGLONG prof_now(void);
 void prof_add(int cat, LONGLONG t0, uint32_t amount);
 void prof_frame(void);
@@ -218,6 +218,14 @@ void d7_rs(DevState *s, DWORD state, DWORD value);
 void d7_tss(DevState *s, DWORD stage, DWORD type, DWORD value);
 void d7_reset_cache(DevState *s);
 void d7_apply_colorkey(DevState *s, int tex_has_ck);
+void ck_probe(DevState *s, const char *site);
+extern const uint8_t g_gdi_ramp[17];
+int gdi_level(uint8_t v);
+uint32_t gdi_aa_pixel(uint32_t dst, uint32_t text, int level);
+void textblend_device_gone(void);
+void text_cache_flush(void);                  /* ras.c: glyph levels and widths cached per font */
+int textblend_ready(DevState *s, UINT w, UINT h, IDirect3DVertexShader9 **vs, IDirect3DPixelShader9 **ps,
+                    IDirect3DTexture9 **copy, UINT *cw, UINT *ch);
 
 /* ras.c: load the camera view and projection (DX7Rasterizer::Set3DMode) */
 void ras_set3d(Ras *r, unsigned long id);

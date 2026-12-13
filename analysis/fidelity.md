@@ -87,6 +87,36 @@ Differences left, not visible so far:
 - Wine's D3D7 SetViewport refuses a viewport that sticks out of the target and keeps the old one; ours clips
   it. The engine has not been seen to send one.
 
+Fourth round, text edges (2026-12-13):
+- DX7 draws GEText with ExtTextOutA on the back buffer's DC. Under Wine that DC is a DIB over the surface, and
+  dibdrv blends each antialiased glyph pixel into the pixel already there with an integer formula (glyph
+  level 0-16, a range from a gamma ramp per channel: graphics.c get_range, primitives.c aa_color). That is not
+  an alpha blend. We drew the string into a texture and alpha-blended it, so edge pixels were a few levels off.
+- Now (textblend.c): the glyph levels come back from a white-on-black GDI render of the string (each level
+  has its own ramp value). The pixels under the string are copied to a texture (StretchRect), and a ps_3_0
+  shader applies GDI's formula, with the opaque cells and the shadow drawn first as GDI does.
+- Where glyphs overlap (negative A or C widths, such as the Single Player Options title), GDI blends the later
+  glyph over the earlier one. Those strings are rendered glyph by glyph (two levels per pixel at most) and
+  checked against the whole-string render. Anything else falls back to the old blend.
+- Positions are truncated as DX7's `__ftol` does.
+- A self-test runs at the first string: 14400 of 14400 pixels match Wine's own output (four text colours over
+  a varied background).
+- Against a DX7 menu tour (re-work/shots/2026-12-13/menu-dx7 vs text-d9), exact pixels different:
+
+  | Screen | Before | Now |
+  |---|---|---|
+  | Main menu, outside the tooltip | 528 | 0 |
+  | Single Player Options | 3419 | 0 |
+  | Game Tools | 1935 | 0 |
+
+  Video Settings differs only where the screens differ: the Video Card name, the 3D Acceleration list and our
+  extra options.
+- In a match, the same view with the new and old blend (text-d9/new.png, old.png vs fx-dx7/ig/a.png): of the
+  HUD pixels the two blends change, 8623 match DX7 exactly with the new blend and 479 with the old.
+- Cost: levels and extents are cached per font and string (up to 16 MB, cleared on a device reset). A string
+  takes about 11-17 us (lookup, upload, copy, draw) against about 27 us for the old blend.
+- `D9R_TEXTBLEND=0`, or ctl `textblend 0`, turns the old blend back on for comparison.
+
 ## Checked and matching
 - Slot 13 Draw(polys): world matrix set to identity, CLIPPING TRUE, vertex conversion, scene_polys += n.
 - Slots 17, 20 (the first vertex's UV is rescaled) and 21 (the UV rescale is written back, GE_NOTEX).
