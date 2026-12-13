@@ -149,7 +149,9 @@ More screens against DX7 (2026-12-13; re-work/shots/2026-12-13/sp-dx7, xt-dx7 vs
 
 In a match (2026-12-13; re-work/tools-local/ig2.sh, shots gm-dx7 vs gm-d9): the Game Menu (the scroll icon
 at 42,15 pauses the game and opens it) is pixel-identical to DX7, and so is the top bar. The HUD's icons match
-exactly; the only HUD differences are 1-level ones where terrain shows through round button edges. The world
+exactly; the only HUD differences are 1-level ones where terrain shows through round button edges. The
+crown's Custom Civilization view is pixel-identical (ig3.sh). The chat box (head icon, 1860,15) matches in its
+opaque input field; its translucent panel differs only by the world behind it. The world
 keeps animating behind "GAME PAUSED" (DX7 against itself differs by 154000 pixels), so it isn't compared.
 
 In-game noise floor (2026-12-13): a second DX7 run of the A/B save against the first differs on about 210000
