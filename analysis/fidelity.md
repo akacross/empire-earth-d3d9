@@ -147,6 +147,11 @@ More screens against DX7 (2026-12-13; re-work/shots/2026-12-13/sp-dx7, xt-dx7 vs
   control in those rows, including the other tabs' (form 5 holds all three tabs). It now trims only the Video
   tab's controls (ids 3011-3032). Our boxes still take their clicks.
 
+In a match (2026-12-13; re-work/tools-local/ig2.sh, shots gm-dx7 vs gm-d9): the Game Menu (the scroll icon
+at 42,15 pauses the game and opens it) is pixel-identical to DX7, and so is the top bar. The HUD's icons match
+exactly; the only HUD differences are 1-level ones where terrain shows through round button edges. The world
+keeps animating behind "GAME PAUSED" (DX7 against itself differs by 154000 pixels), so it isn't compared.
+
 In-game noise floor (2026-12-13): a second DX7 run of the A/B save against the first differs on about 210000
 pixels per shot (190000 by more than 1 level, 150000 by more than 5): water, trees, units. Ours against DX7 has
 the same counts above 1 level, plus about 180000 pixels off by exactly 1 that are stable under DX7. Those are
