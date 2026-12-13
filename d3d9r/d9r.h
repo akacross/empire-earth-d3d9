@@ -153,9 +153,9 @@ typedef struct DevState {
 
 /* DX7's per-screen state object (0x74 bytes), kept for code that reads it: rasterizer +0x6c[id] */
 typedef struct D7ScreenState {
-    uint8_t _0[8];
-    uint32_t rtw, rth;           /* 0x08 */
-    uint8_t _10[8];
+    uint32_t vpx, vpy;           /* 0x00 DX7's D3DVIEWPORT7: what SetViewport applied last; */
+    uint32_t rtw, rth;           /* 0x08   its size (a target change sets the target's) */
+    float vpminz, vpmaxz;        /* 0x10 */
     FakeCom *ddraw;              /* 0x18 IDirectDraw7* */
     FakeCom *device;             /* 0x1c IDirect3DDevice7* */
     struct Screen *screen;       /* 0x20 */
@@ -184,10 +184,12 @@ _Static_assert(__builtin_offsetof(Ras, d7_first) == 0x6c, "DX7 rasterizer layout
 extern Ras g_ras;
 DevState *ras_front_begin(Surf *front);
 void ras_front_end(DevState *s, int present);
+long ras_restore_screen(struct Ras *r, Screen *sc);
 extern char g_dir[MAX_PATH];
 extern void *ras_vtbl[], *scr_vtbl[], *srf_vtbl[], *sva_vtbl[], *cva_vtbl[], *pa_vtbl[], *mov_vtbl[];
 
 void d9log(const char *fmt, ...);
+void d9log_caller(const char *what, void *ret);
 void d9_unimpl(int code, void *self);
 int  d9_init(void);
 

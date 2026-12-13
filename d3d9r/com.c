@@ -839,5 +839,7 @@ void d7compat_device(Ras *r, unsigned long id)
     if (id >= MAX_SCREENS) return;
     D7ScreenState *d = &r->d7[id];
     d->device = r->st[id].dev ? &r->d7dev[id] : NULL;
+    d->vpx = d->vpy = 0;                          /* DX7 ActivateTheScreen 0x1000fedd: {0, 0, w, h, 0, 1} */
     d->rtw = r->st[id].bbw; d->rth = r->st[id].bbh;
+    d->vpminz = 0.0f; d->vpmaxz = 1.0f;
 }

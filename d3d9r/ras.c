@@ -2,6 +2,7 @@
  * renderer's behaviour (see analysis/layouts.md) onto D3D9. 3D world drawing is left to the
  * generated defaults (they log and return success). */
 #include "d9r.h"
+#include <dxgi.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <math.h>
@@ -321,24 +322,16 @@ long TC SLOT(ras, 71)(void *self, unsigned long id, void *a, void *b, void *c, v
 long TC SLOT(ras, 79)(void *self, unsigned long id) { (void)self; (void)id; return GE_OK; }
 
 /* ---------------------------------------------------------------- frame */
-void TC SLOT(ras, 62)(void *self, const uint8_t *vp, unsigned long id)   /* SetViewport */
+/* applies a viewport to the device: clipped to the target (Wine's D3D7 SetViewport would refuse one that sticks out
+   and keep the old one; never seen) with the z range kept within 0..1 */
+static void apply_viewport(DevState *s, int x, int y, int w, int h, float zn, float zf)
 {
-    E.Ras_SetViewport(self, vp, id);
-    DevState *s = dst(R, id);
-    const GERect *g = (const GERect *)(vp + 0x10);
-    int x = (int)floorf(g->left), y = (int)floorf(g->top);
-    int w = (int)floorf(g->right - g->left), h = (int)floorf(g->bottom - g->top);
-    s->vpx = x; s->vpy = y; s->vpw = w; s->vph = h;
     if (!s->dev) return;
     if (x < 0) { w += x; x = 0; }
     if (y < 0) { h += y; y = 0; }
     if (x + w > (int)s->bbw) w = s->bbw - x;
     if (y + h > (int)s->bbh) h = s->bbh - y;
     if (w <= 0 || h <= 0) return;
-    /* DX7 0x1000c6a1 takes dvMinZ/dvMaxZ from GEViewport +0x280/+0x284. The world render sets 1..1 for the
-     * sky (EE-AOC 0x5131a4) and 0..0 for the overlays drawn after the terrain (selection rings, grid
-     * lines, area rings), so those always pass the depth test; 0..1 for everything else. */
-    float zn = *(const float *)(vp + 0x280), zf = *(const float *)(vp + 0x284);
     if (!(zn >= 0.0f)) zn = 0.0f; else if (zn > 1.0f) zn = 1.0f;
     if (!(zf >= 0.0f)) zf = 0.0f; else if (zf > 1.0f) zf = 1.0f;
     if (zf < zn) zf = zn;
@@ -348,6 +341,26 @@ void TC SLOT(ras, 62)(void *self, const uint8_t *vp, unsigned long id)   /* SetV
     HRESULT vhr = IDirect3DDevice9_SetViewport(s->dev, &v);
     { extern int g_w3trace; if (g_w3trace == 2) { D3DVIEWPORT9 g; IDirect3DDevice9_GetViewport(s->dev, &g);
         d9log("trace: viewport z %.2f..%.2f hr %08lx, device has %.4f..%.4f", zn, zf, vhr, g.MinZ, g.MaxZ); } }
+}
+void TC SLOT(ras, 62)(void *self, const uint8_t *vp, unsigned long id)   /* SetViewport */
+{
+    E.Ras_SetViewport(self, vp, id);
+    DevState *s = dst(R, id);
+    const GERect *g = (const GERect *)(vp + 0x10);
+    int x = (int)floorf(g->left), y = (int)floorf(g->top);
+    int w = (int)floorf(g->right - g->left), h = (int)floorf(g->bottom - g->top);
+    /* DX7 0x1000c6a1 takes dvMinZ/dvMaxZ from GEViewport +0x280/+0x284. The world render sets 1..1 for the
+     * sky (EE-AOC 0x5131a4) and 0..0 for the overlays drawn after the terrain (selection rings, grid
+     * lines, area rings), so those always pass the depth test; 0..1 for everything else. */
+    float zn = *(const float *)(vp + 0x280), zf = *(const float *)(vp + 0x284);
+    s->vpx = x; s->vpy = y; s->vpw = w; s->vph = h;
+    if (id < MAX_SCREENS) {                       /* DX7 keeps what it applied in its D3DVIEWPORT7 and sets +0x6d */
+        D7ScreenState *d = &R->d7[id];
+        d->vpx = (uint32_t)x; d->vpy = (uint32_t)y; d->rtw = (uint32_t)w; d->rth = (uint32_t)h;
+        d->vpminz = zn; d->vpmaxz = zf;
+        d->mode3d = 1;
+    }
+    apply_viewport(s, x, y, w, h, zn, zf);
 }
 
 void TC SLOT(ras, 77)(void *self, Surf *surf, unsigned long id)          /* SetRenderTarget */
@@ -368,8 +381,14 @@ void TC SLOT(ras, 77)(void *self, Surf *surf, unsigned long id)          /* SetR
     if (surf->d3dsurf) IDirect3DDevice9_SetRenderTarget(s->dev, 0, s->ms_rt ? s->ms_rt : surf->d3dsurf);
     if (s->bbw != surf->desc.width || s->bbh != surf->desc.height) s->mode2d = 0;
     s->bbw = surf->desc.width; s->bbh = surf->desc.height;
-    if (id < MAX_SCREENS) { R->d7[id].rtw = s->bbw; R->d7[id].rth = s->bbh; }
-    ((void (TC *)(void *, const void *, unsigned long))VT(self)[62])(self, rc->viewport, id);
+    /* DX7 0x1000bbd3: the last applied viewport keeps its x, y and z range, takes the target's size and is
+       applied as it is: no base SetViewport, no dirty flag. At activation that is {0, 0, w, h, 0, 1}. */
+    if (id < MAX_SCREENS) {
+        D7ScreenState *d = &R->d7[id];
+        d->rtw = s->bbw; d->rth = s->bbh;
+        s->vpx = (int)d->vpx; s->vpy = (int)d->vpy; s->vpw = (int)s->bbw; s->vph = (int)s->bbh;
+        apply_viewport(s, (int)d->vpx, (int)d->vpy, (int)s->bbw, (int)s->bbh, d->vpminz, d->vpmaxz);
+    }
 }
 
 long TC SLOT(ras, 4)(void *self, Surf *surf, unsigned long id)           /* BeginScene */
@@ -459,6 +478,20 @@ static int try_reset(Ras *r, unsigned long id)
     if (hr == D3DERR_DEVICELOST) return 0;
     if (hr != D3DERR_DEVICENOTRESET && hr != D3D_OK) return 0;
     return do_reset(r, id);
+}
+/* RestoreAllSurfaces for a screen (DX7 0x1000de68): TestCooperativeLevel; while the device is lost, sleep 100 ms and
+   fail, as DX7 does; once it can be reset, reset it (DX7's IDirectDraw7::RestoreAllSurfaces). */
+long ras_restore_screen(Ras *r, Screen *sc)
+{
+    unsigned long n = (unsigned long)(r->base.screens.last - r->base.screens.first);
+    for (unsigned long id = 0; id < n && id < MAX_SCREENS; id++) {
+        DevState *s = dst(r, id);
+        if (rec(r, id)->screen != sc || !s->dev) continue;
+        HRESULT hr = IDirect3DDevice9_TestCooperativeLevel(s->dev);
+        if (hr == D3DERR_DEVICELOST) { Sleep(100); return GE_FAIL; }
+        if (hr == D3DERR_DEVICENOTRESET && !do_reset(r, id)) return GE_FAIL;
+    }
+    return GE_OK;
 }
 static int do_reset(Ras *r, unsigned long id)
 {
@@ -940,15 +973,68 @@ unsigned char TC SLOT(ras, 5)(void *self, void *t, unsigned long id)
 unsigned long TC SLOT(ras, 31)(void *self, unsigned long id, unsigned long cap) { (void)self; (void)id; (void)cap; return 0; }
 unsigned char TC SLOT(ras, 32)(void *self, unsigned long id) { (void)self; (void)id; return 1; }
 unsigned char TC SLOT(ras, 33)(void *self, unsigned long id) { (void)self; (void)id; return 0; }
+/* DX7 0x1000adb4 asks the screen's DirectDraw object (GetAvailableVidMem, DDSCAPS_VIDEOMEMORY); on Wine that is the
+   adapter's video memory clamped to 32 bits, and the free figure is its texture memory left. The nearest before any
+   device exists is DXGI's dedicated memory for the same adapter (matched by vendor and device id). The engine reads
+   only the total, once, to leave out video modes whose 3 buffers would not fit (EE-AOC.exe 0x548631). */
+static unsigned long adapter_vram(Screen *sc)
+{
+    static unsigned long cache[8]; static uint8_t done[8];
+    UINT ai = sc ? sc->adapter : 0, slot = ai < 8 ? ai : 7;
+    if (done[slot]) return cache[slot];
+    done[slot] = 1;
+    D3DADAPTER_IDENTIFIER9 id9 = {0};
+    if (g_ras.d3d) IDirect3D9_GetAdapterIdentifier(g_ras.d3d, ai, 0, &id9);
+    HMODULE m = LoadLibraryA("dxgi.dll");
+    HRESULT (WINAPI *create)(REFIID, void **) = m ? (HRESULT (WINAPI *)(REFIID, void **))(void *)GetProcAddress(m, "CreateDXGIFactory1") : NULL;
+    IDXGIFactory1 *f = NULL;
+    if (create && SUCCEEDED(create(&IID_IDXGIFactory1, (void **)&f))) {
+        IDXGIAdapter1 *a;
+        unsigned long first = 0, match = 0;
+        for (UINT i = 0; !match && IDXGIFactory1_EnumAdapters1(f, i, &a) == S_OK; i++) {
+            DXGI_ADAPTER_DESC1 d;
+            if (SUCCEEDED(IDXGIAdapter1_GetDesc1(a, &d)) && !(d.Flags & DXGI_ADAPTER_FLAG_SOFTWARE)) {
+                unsigned long long b = d.DedicatedVideoMemory ? d.DedicatedVideoMemory : d.SharedSystemMemory;
+                unsigned long v = b > 0xffffffffull ? 0xffffffffu : (unsigned long)b;
+                if (!first) first = v;
+                if (d.VendorId == id9.VendorId && d.DeviceId == id9.DeviceId) match = v;
+            }
+            IDXGIAdapter1_Release(a);
+        }
+        IDXGIFactory1_Release(f);
+        cache[slot] = match ? match : first;
+    }
+    if (!cache[slot]) cache[slot] = 256u << 20;
+    d9log("video memory for adapter %u (%04lx:%04lx): %lu MB%s", ai, id9.VendorId, id9.DeviceId, cache[slot] >> 20,
+          f ? "" : " (DXGI unavailable, a fixed figure)");
+    return cache[slot];
+}
 long TC SLOT(ras, 81)(void *self, unsigned long id, unsigned long *a, unsigned long *b)
 {
-    (void)self; (void)id;
-    if (a) *a = 256u << 20;
-    if (b) *b = 256u << 20;
+    GEScreenRecord *rc = id < (unsigned long)(R->base.screens.last - R->base.screens.first) ? rec(R, id) : NULL;
+    unsigned long total = adapter_vram(rc ? rc->screen : NULL), avail = total;
+    DevState *s = dst(R, id);
+    if (s->dev) { UINT t = IDirect3DDevice9_GetAvailableTextureMem(s->dev); if (t && t < total) avail = t; }
+    if (!total) return GE_LOST;                        /* DX7: 0xd when the total is 0 */
+    *a = total;
+    *b = avail;
     return GE_OK;
 }
-long TC SLOT(ras, 29)(void *self, unsigned long id, unsigned long *o) { (void)self; (void)id; *o = 256u << 20; return GE_OK; }
-long TC SLOT(ras, 30)(void *self, unsigned long id, unsigned long *o) { (void)self; (void)id; *o = 256u << 20; return GE_OK; }
+/* DX7 0x1000ac85 / 0x1000ad84: through slot 81 */
+long TC SLOT(ras, 29)(void *self, unsigned long id, unsigned long *o)
+{
+    unsigned long t = 0, f = 0;
+    long rv = ((long (TC *)(void *, unsigned long, unsigned long *, unsigned long *))VT(self)[81])(self, id, &t, &f);
+    if (rv == GE_OK) *o = f;
+    return rv;
+}
+long TC SLOT(ras, 30)(void *self, unsigned long id, unsigned long *o)
+{
+    unsigned long t = 0, f = 0;
+    long rv = ((long (TC *)(void *, unsigned long, unsigned long *, unsigned long *))VT(self)[81])(self, id, &t, &f);
+    if (rv == GE_OK) *o = t;
+    return rv;
+}
 
 /* ---------------------------------------------------------------- objects */
 extern void *va_new(unsigned long type, unsigned long n);

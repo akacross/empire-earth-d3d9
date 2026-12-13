@@ -64,16 +64,28 @@ GetCanModulateTextureAlpha, GetDirtyRectangleSupport, the texture handle slots (
 surface getters (slots 9-15), Clear and CopyTo (rectangles truncated with `__ftol`), the screen's capability
 flags (all 1 on a modern system) and ActivateTheScreen's device states.
 
+Third round, the differences the second round left (checked: menus unchanged, a match within 0.46% of DX7,
+the Scenario Editor at 1024x768 and its sea battle as before):
+| Area | DX7 | Before | Now |
+|---|---|---|---|
+| Video memory (29/30/81, 0x1000adb4) | IDirectDraw7::GetAvailableVidMem(DDSCAPS_VIDEOMEMORY); 29 and 30 go through slot 81; 0xd when the total is 0. On Wine: the adapter's memory clamped to 32 bits | a fixed 256 MB | DXGI's dedicated memory for the same adapter (3072 MB on an RTX 3070 under DXVK); free = the device's available texture memory |
+| RestoreAllSurfaces (scr 17, 0x1000de68) | TestCooperativeLevel; while it fails, Sleep(100) and return 1; else IDirectDraw7::RestoreAllSurfaces | always 0 | lost: Sleep(100) and 1; needs reset: reset |
+| SetViewport / SetRenderTarget (62/77, 0x1000c6a1 / 0x1000bbd3) | SetViewport keeps what it applied (floored rect, raw z) in its D3DVIEWPORT7 and sets +0x6d; a target change applies that viewport with the target's size, without the base SetViewport | a target change re-applied the engine's stored viewport through slot 62 | as DX7 (the mirror at per-screen +0x00 holds it too) |
+
+Where the engine uses them (EE-AOC.exe, found by logging the callers):
+- GetTotalVideoMemory, once at start-up (0x548631): the Video Settings mode list leaves out a mode when
+  3 * (bpp / 8) * width * height is more than the total (at least 4 MB). With 256 MB that dropped modes above
+  about 22 million pixels (8K); DX7 on Wine offers them. GetAvailableVideoMemory is never called.
+- GetDesktopRectangle, once (0x5447bb): it places and sizes the game window when it is created. DX7 re-reads
+  the monitor's rcMonitor on every call (UGetOSType is 3, an NT 5+ system, on Wine); ours keeps the start-up
+  value, the same rectangle. Checked and matching.
+
 Differences left, not visible so far:
-- GetAvailableVideoMemory / GetTotalVideoMemory (29/30/81): DX7 asks DirectDraw (GetAvailableVidMem,
-  video memory); ours reports a fixed 256 MB for both.
-- GetDesktopRectangle (scr 10, 0x1000dd2a): DX7 recomputes it on every call (GetMonitorInfo's rcMonitor, or
-  the current mode's size, depending on UGetOSType); ours keeps the monitor rectangle from start-up. Where the
-  engine uses it is not known.
 - AttachSurface / DetachSurface (srf 1, 6) are no-ops; DX7 changes the attached list. They log their first
-  calls; none seen in the menus or a match.
-- RestoreAllSurfaces (scr 17) always succeeds; DX7 returns failure and sleeps 100 ms while
-  TestCooperativeLevel fails. Our device-loss handling is in ShowScene instead.
+  calls; none seen in the menus, a match or the Scenario Editor.
+- RestoreAllSurfaces is not seen called (it logs its first calls with the caller).
+- Wine's D3D7 SetViewport refuses a viewport that sticks out of the target and keeps the old one; ours clips
+  it. The engine has not been seen to send one.
 
 ## Checked and matching
 - Slot 13 Draw(polys): world matrix set to identity, CLIPPING TRUE, vertex conversion, scene_polys += n.

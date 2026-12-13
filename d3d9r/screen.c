@@ -322,6 +322,8 @@ unsigned char TC SLOT(scr, 6)(void *self) { (void)self; return 1; }
 unsigned char TC SLOT(scr, 7)(void *self) { (void)self; return 1; }
 const GEVideoMode *TC SLOT(scr, 8)(void *self) { return &SC->modes[SC->cur]; }
 unsigned long TC SLOT(scr, 9)(void *self) { return SC->cur; }
+/* DX7 0x1000dd2a re-reads the monitor's rcMonitor on each call (UGetOSType 3 on Wine). The engine reads it once,
+   to place the game window when it is created (EE-AOC.exe 0x5447bb), so the start-up value is the same. */
 const GERect *TC SLOT(scr, 10)(void *self) { return &SC->desktop; }
 unsigned char TC SLOT(scr, 11)(void *self) { return (unsigned char)SC->fullscreen; }
 const GEVideoMode *TC SLOT(scr, 12)(void *self, unsigned long i) { return &SC->modes[i < SC->nmodes ? i : 0]; }
@@ -329,7 +331,12 @@ unsigned long TC SLOT(scr, 13)(void *self) { return SC->nmodes; }
 const void *TC SLOT(scr, 14)(void *self) { return SC->name; }
 unsigned char TC SLOT(scr, 15)(void *self) { (void)self; return 1; }
 long TC SLOT(scr, 16)(void *self, const GEWindow *w) { (void)w; SC->fullscreen = 0; return GE_OK; }
-long TC SLOT(scr, 17)(void *self) { (void)self; return GE_OK; }
+long TC SLOT(scr, 17)(void *self)
+{
+    static int n;
+    if (n++ < 5) d9log_caller("RestoreAllSurfaces", __builtin_return_address(0));   /* not seen called so far */
+    return SC->ras ? ras_restore_screen(SC->ras, SC) : GE_OK;
+}
 long TC SLOT(scr, 18)(void *self, unsigned long i)
 {
     if (i >= SC->nmodes) return GE_FAIL;

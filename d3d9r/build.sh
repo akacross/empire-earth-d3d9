@@ -11,4 +11,4 @@ T=../third_party/sdl
 i686-w64-mingw32-gcc -O2 -Wall -Wextra -Wno-unused-parameter -Wno-cast-function-type -Wno-missing-field-initializers -fno-strict-aliasing -std=gnu11 \
   $SDL -shared -o D3D9Renderer.dll main.c ras.c screen.c surface.c arrays.c d3d7shim.c com.c terrain.c model.c overlay.c movie.c input.c \
   uiopts.c opts.c gamma.c water.c water3.c msaa.c sdlin.c sdlin3.c sdlin2.c dx7pass.c vtables.c slotnames.c defaults.S \
-  -ld3d9 -lgdi32 -lm -luser32 -static-libgcc -Wl,--enable-stdcall-fixup -Wl,--kill-at
+  -ld3d9 -ldxguid -lgdi32 -lm -luser32 -static-libgcc -Wl,--enable-stdcall-fixup -Wl,--kill-at

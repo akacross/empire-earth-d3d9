@@ -32,6 +32,16 @@ void d9log(const char *fmt, ...)
     LeaveCriticalSection(&g_logcs);
 }
 
+/* logs a call with the module and offset it came from (for finding where the engine uses a slot) */
+void d9log_caller(const char *what, void *ret)
+{
+    HMODULE m = NULL; char name[MAX_PATH] = "?";
+    if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCSTR)ret, &m))
+        GetModuleFileNameA(m, name, sizeof name);
+    const char *b = strrchr(name, '\\'); b = b ? b + 1 : name;
+    d9log("%s, from %s+0x%lx", what, b, (unsigned long)((char *)ret - (char *)m));
+}
+
 /* called by the generated default thunks */
 void d9_unimpl(int code, void *self)
 {
