@@ -152,7 +152,10 @@ In a match (2026-12-13; re-work/tools-local/ig2.sh, shots gm-dx7 vs gm-d9): the 
 at 42,15 pauses the game and opens it) is pixel-identical to DX7, and so is the top bar. The HUD's icons match
 exactly; the only HUD differences are 1-level ones where terrain shows through round button edges. The
 crown's Custom Civilization view is pixel-identical (ig3.sh). The chat box (head icon, 1860,15) matches in its
-opaque input field; its translucent panel differs only by the world behind it. The world
+opaque input field; its translucent panel differs only by the world behind it. Quitting the match (Game
+Menu > Quit this Game > Yes) leads to the Post Game Statistics: all seven tabs (Summary, Military, Economy,
+Society, Timeline with its graph, Epoch, Miscellaneous) are pixel-identical (re-work/tools-local/stats.sh,
+shots st-dx7 vs st-d9). Quitting writes no save. The world
 keeps animating behind "GAME PAUSED" (DX7 against itself differs by 154000 pixels), so it isn't compared.
 
 In-game noise floor (2026-12-13): a second DX7 run of the A/B save against the first differs on about 210000
