@@ -120,8 +120,10 @@ long TC SLOT(ras, 12)(void *self)                         /* Deactivate */
     for (unsigned i = 0; i < n && i < MAX_SCREENS; i++) {
         DevState *s = &R->st[i];
         GEScreenRecord *rc = rec(R, i);
+        ((void (TC *)(void *, void *, unsigned long))VT(self)[61])(self, NULL, i);
         if (s->dev) {
-            ((void (TC *)(void *, void *, unsigned long))VT(self)[61])(self, NULL, i);
+            /* DX7 0x1000ab8c: RemoveAllLights before the device goes, which also frees the light slots */
+            ((long (TC *)(void *, unsigned long))VT(self)[35])(self, i);
             if (rc->render_target) { surf_unref(rc->render_target); rc->render_target = NULL; }
             if (s->back && s->back->d3dsurf) { IDirect3DSurface9_Release(s->back->d3dsurf); s->back->d3dsurf = NULL; }
             if (s->null_tex) IDirect3DTexture9_Release(s->null_tex);
@@ -268,18 +270,24 @@ long TC SLOT(ras, 0)(void *self, unsigned long id, void *texmgr, GEWindow *win, 
     void sdlin_set_game_size(unsigned w, unsigned h);
     sdlin_set_game_size(s->bbw, s->bbh);
 
+    /* descriptions as DX7 0x10009b21 asks CreateSurface for them: fullscreen, a flip chain whose back buffer
+       gets the same description with type 7 (CreateSurface rewrites it); windowed, a primary without back
+       buffers and a separate offscreen surface of the window's size */
+    int flip = sc->fullscreen && bbcount;
     Surf *front = surf_new(sc, &(GESurfDesc){0}, SK_FRONT);
-    GESurfDesc bd = mkdesc(sc->fullscreen && bbcount ? 7 : 1, 1, s->bbw, s->bbh, 32);
+    GESurfDesc bd = mkdesc(flip ? 7 : 1, 1, s->bbw, s->bbh, 32);
+    bd.backbuffers = flip ? bbcount : 0;
     Surf *back = surf_new(sc, &bd, SK_BACK);
-    front->desc = mkdesc(sc->fullscreen && bbcount ? 2 : 0, 1, s->bbw, s->bbh, 32);
-    front->desc.backbuffers = bbcount;
+    front->desc = mkdesc(flip ? 2 : 0, 1, s->bbw, s->bbh, 32);
+    front->desc.backbuffers = sc->fullscreen ? bbcount : 0;
     IDirect3DDevice9_GetBackBuffer(s->dev, 0, 0, D3DBACKBUFFER_TYPE_MONO, &back->d3dsurf);
     if (sc->fullscreen && bbcount) {
         front->attached = back;
         front->att_first = &front->attached; front->att_last = front->att_end = front->att_first + 1;
     }
-    if (zbuf) {
-        GESurfDesc zd = mkdesc(3, zfmt == 9 ? 9 : 11, s->bbw, s->bbh, zfmt == 9 ? 32 : 16);
+    if (zbuf) {                                   /* DX7: depth 32 for format 9, else 16; CreateSurface then picks the
+                                                     format (12: D16 first, 13: D32 first) and keeps that depth */
+        GESurfDesc zd = mkdesc(3, zfmt == 12 ? 11 : zfmt == 13 ? 9 : zfmt, s->bbw, s->bbh, zfmt == 9 ? 32 : 16);
         s->zbuf = surf_new(sc, &zd, SK_ZBUF);
     }
     return finish_activate(self, id, texmgr, win, front, back, s->zbuf);
@@ -808,6 +816,7 @@ void TC SLOT(ras, 61)(void *self, uint8_t *tex, unsigned long id)        /* SetT
     d7_tss(s, 1, D3DTSS_ALPHAOP, D3DTOP_DISABLE);
     Surf *top = surf ? (surf->parent ? surf->parent : surf) : NULL;
     d7_apply_colorkey(s, top && top->has_ck);
+    tex[0x6a] = 0;                                /* DX7 0x1000bf2d: the texture's states are applied */
 }
 
 long TC SLOT(ras, 72)(void *self, void *t) { (void)self; (void)t; return GE_OK; }
@@ -864,10 +873,12 @@ void TC SLOT(ras, 50)(void *self, unsigned long v, unsigned long id)
 { E.Ras_SetDrawStyle(self, v, id); d7_rs(dst(R, id), 8, v == 1 ? 2 : v == 2 ? 1 : 3); }
 void TC SLOT(ras, 51)(void *self, unsigned long v, unsigned long id)
 { E.Ras_SetFog(self, v, id); d7_rs(dst(R, id), 28, v == 1); }
-static DWORD c8f(float f) { long v = (long)(f * 255.0f); return v < 0 ? 0 : v > 255 ? 255 : (DWORD)v; }   /* truncated like DX7 */
+/* DX7 0x1000ba27: each component fmul 255.0f then __ftol (truncates), packed ((r | 0xffffff00) << 8 | g) << 8 | b
+   with no clamp or mask, as DX7 does */
+static uint32_t ftol255(float f) { return (uint32_t)(int32_t)(f * 255.0f); }
 void TC SLOT(ras, 52)(void *self, const GEColor *c, unsigned long id)   /* SetFogColor: FOGCOLOR */
 {
-    d7_rs(dst(R, id), 34, 0xff000000 | c8f(c->r) << 16 | c8f(c->g) << 8 | c8f(c->b));
+    d7_rs(dst(R, id), 34, ((ftol255(c->r) | 0xffffff00u) << 8 | ftol255(c->g)) << 8 | ftol255(c->b));
     E.Ras_SetFogColor(self, c, id);
 }
 void TC SLOT(ras, 53)(void *self, float a, float b, unsigned long id)   /* SetFogRange: FOGSTART/FOGEND */

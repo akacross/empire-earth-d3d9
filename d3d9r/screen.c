@@ -115,14 +115,20 @@ long TC SLOT(scr, 0)(void *self, const GEWindow *w, unsigned char fs)    /* Capt
     return GE_OK;
 }
 
-static const int FMT_BPP[12] = {32, 32, 16, 16, 16, 16, 16, 16, 4, 32, 24, 16};
-
 long TC SLOT(scr, 1)(void *self, GESurfDesc *d, Surf **out)               /* CreateSurface */
 {
     *out = NULL;
     GESurfDesc orig = *d;                         /* DX7 0x1000d82c copies the caller's description first (local_c0) */
-    if (d->fmt == 12 || d->fmt == 13) { d->fmt = d->fmt == 12 ? 10 : 9; }
-    if (d->fmt < 12) d->depth = FMT_BPP[d->fmt];
+    uint32_t zdepth = 0;
+    if (d->type == 3 && (d->fmt == 12 || d->fmt == 13)) {
+        /* DX7 tries D16, D24, D32 for 12 and D32, D24, D16 for 13 by calling itself with each format; the
+           surface keeps the caller's depth and the first format that works, and only the caller's description
+           gets the depth of that format. Every format works here, so the first one is taken. */
+        d->fmt = d->fmt == 12 ? 11 : 9;
+        zdepth = d->fmt == 11 ? 16 : 32;
+    } else if (d->fmt == 12 || d->fmt == 13) {
+        d->fmt = d->fmt == 12 ? 10 : 9;           /* not reached: DX7 would index its format table with 12/13 */
+    }
     if (d->fmt == 4 || d->fmt == 6) {
         static int w;
         if (!w++) d9log("CreateSurface: format %u (R5G5B5A1/X1) requested, emulated in software", d->fmt);
@@ -153,6 +159,7 @@ long TC SLOT(scr, 1)(void *self, GESurfDesc *d, Surf **out)               /* Cre
     }
     static unsigned logged;
     if (logged++ < 40) d9log("CreateSurface type %u fmt %u %ux%u mips %u ck %u depth %u (asked %u) -> %p", d->type, d->fmt, d->width, d->height, d->mips, d->colorkey, d->depth, orig.depth, (void *)s);
+    if (zdepth) d->depth = zdepth;
     *out = s;
     return GE_OK;
 }

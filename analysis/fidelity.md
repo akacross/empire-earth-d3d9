@@ -44,6 +44,37 @@ Set3DMode dirty-flag differences (slots 19, 22, 23) can't be seen, because the w
 alpha test or blending on (DX7 would show the keyed texels, ours bakes them to alpha 0): this never happened
 in the menus or a match.
 
+## Discrepancies found and fixed (2026-12-13, second round: activation, states, textures, surfaces)
+The groups left out of the first round. Checked against `D9R_DX7=1`: menus unchanged pixel for pixel, a match
+within 0.46% of DX7 (as before). Not yet run: the Scenario Editor (it takes the same Deactivate path).
+| Area | DX7 | Before | Now |
+|---|---|---|---|
+| SetTexture (0x1000bf2d) | clears the texture's dirty byte +0x6a once its states are applied | never cleared, so every later SetTexture of it redid the bookkeeping and counted as a texture change | cleared |
+| SetFogColor (0x1000ba27) | `((r \| 0xffffff00) << 8 \| g) << 8 \| b` from `__ftol(c*255)`, no clamp | each byte clamped to 0..255 | as DX7 |
+| Deactivate (0x1000ab8c) | RemoveAllLights on each screen before its device is released, which also frees the 8 light slots | the slots stayed marked as used across a re-activation | as DX7 |
+| ActivateScreen surfaces (0x10009b21) | fullscreen: the back buffer's description is the flip chain's with type 7, so it carries the back-buffer count; windowed: the primary has no back buffers | back buffer 0, windowed primary bbcount | as DX7 |
+| ActivateScreen z-buffer | depth 32 for format 9, else 16; CreateSurface turns 12 into D16 and 13 into D32 first, keeping that depth | format 11 for everything but 9 | as DX7 |
+| CreateSurface z formats 12/13 (0x1000d82c) | 12 tries D16, D24, D32; 13 tries D32, D24, D16; the surface keeps the caller's depth, the caller's description gets the format's | 12 became D24, 13 D32 | as DX7 (the first choice always works here) |
+| CreateSurface depth | the caller's depth is left alone for other surfaces | overwritten from our format table | left alone |
+| GetAllocatedSize (0x1000fab3) | (depth >> 3) * height * width from the description, plus every attached surface's size | pitch * height, attached surfaces left out | as DX7 |
+
+Checked and matching: every render-state setter (slots 37-60, 64, 65: mappings, the cache early-outs, and DX7
+sets no render state behind the caches' back), the SetTexture stage mappings, CanDoCurrentState, GetCaps,
+GetCanModulateTextureAlpha, GetDirtyRectangleSupport, the texture handle slots (all no-ops in DX7), the
+surface getters (slots 9-15), Clear and CopyTo (rectangles truncated with `__ftol`), the screen's capability
+flags (all 1 on a modern system) and ActivateTheScreen's device states.
+
+Differences left, not visible so far:
+- GetAvailableVideoMemory / GetTotalVideoMemory (29/30/81): DX7 asks DirectDraw (GetAvailableVidMem,
+  video memory); ours reports a fixed 256 MB for both.
+- GetDesktopRectangle (scr 10, 0x1000dd2a): DX7 recomputes it on every call (GetMonitorInfo's rcMonitor, or
+  the current mode's size, depending on UGetOSType); ours keeps the monitor rectangle from start-up. Where the
+  engine uses it is not known.
+- AttachSurface / DetachSurface (srf 1, 6) are no-ops; DX7 changes the attached list. They log their first
+  calls; none seen in the menus or a match.
+- RestoreAllSurfaces (scr 17) always succeeds; DX7 returns failure and sleeps 100 ms while
+  TestCooperativeLevel fails. Our device-loss handling is in ShowScene instead.
+
 ## Checked and matching
 - Slot 13 Draw(polys): world matrix set to identity, CLIPPING TRUE, vertex conversion, scene_polys += n.
 - Slots 17, 20 (the first vertex's UV is rescaled) and 21 (the UV rescale is written back, GE_NOTEX).

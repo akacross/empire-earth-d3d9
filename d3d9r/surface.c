@@ -711,7 +711,13 @@ void *TC SLOT(srf, 0)(void *self, unsigned int flags)   /* scalar deleting destr
     if (flags & 1) surf_free(S);
     return self;
 }
-long TC SLOT(srf, 1)(void *self, void *other) { (void)self; (void)other; return GE_OK; }
+long TC SLOT(srf, 1)(void *self, void *other)            /* AttachSurface: not seen called; DX7 attaches it */
+{
+    static int n;
+    if (n++ < 5) d9log("srf AttachSurface(%p -> %p) called, not implemented (DX7 0x1000ee3e adds it to the attached list)",
+                       other, self);
+    return GE_OK;
+}
 long TC SLOT(srf, 2)(void *self, GERect *r, GEColor *c, float a)
 {
     RECT rr = ge2rect(r);
@@ -770,13 +776,27 @@ long TC SLOT(srf, 5)(void *self, Surf *dst, GERect *sr, GERect *dr)
     }
     return cpu_blit(S, &s, dst, &d, 0);
 }
-long TC SLOT(srf, 6)(void *self, unsigned long i) { (void)self; (void)i; return GE_OK; }
+long TC SLOT(srf, 6)(void *self, unsigned long i)         /* DetachSurface: not seen called; DX7 detaches it */
+{
+    static int n;
+    if (n++ < 5) d9log("srf DetachSurface(%p, %lu) called, not implemented (DX7 0x1000f9e5 removes it from the attached list)",
+                       self, i);
+    return GE_OK;
+}
 long TC SLOT(srf, 7)(void *self, unsigned char wait) { (void)self; (void)wait; return GE_OK; }  /* Flip: ShowScene presents */
-unsigned long TC SLOT(srf, 8)(void *self) { return S->pitch * S->desc.height; }
+unsigned long TC SLOT(srf, 8)(void *self);
 void *TC SLOT(srf, 9)(void *self, unsigned long i) { return i == 0 ? S->attached : NULL; }
 unsigned long TC SLOT(srf, 10)(void *self) { return S->attached ? 1 : 0; }
 unsigned long TC SLOT(srf, 11)(void *self) { return S->pitch; }
 #define RD (S->parent ? &S->rdesc : &S->desc)     /* what DX7 reports (mip levels differ) */
+/* GetAllocatedSize, DX7 0x1000fab3: (depth >> 3) * height * width from the description, plus every attached
+   surface's own size (the rest of a mip chain, a flip chain's back buffer) */
+unsigned long TC SLOT(srf, 8)(void *self)
+{
+    unsigned long n = (RD->depth >> 3) * RD->height * RD->width;
+    if (S->attached) n += SLOT(srf, 8)(S->attached);
+    return n;
+}
 unsigned long TC SLOT(srf, 12)(void *self) { return RD->height; }
 unsigned char TC SLOT(srf, 13)(void *self) { return S->desc.renderable3d; }
 unsigned char TC SLOT(srf, 14)(void *self) { return (unsigned char)S->textlocked; }
