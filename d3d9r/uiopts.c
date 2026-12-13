@@ -128,10 +128,13 @@ static void ui_add_clones(uint8_t *aa, uint8_t *vs, uint8_t *sh, uint8_t **a, si
     nr = NOPTS;
     float left = EF(vs, 0x14) + (EF(sh, 0x14) - EF(vs, 0x14)) * 0.45f, right = EF(sh, 0x14) - 0.004f;
     /* the left column's radios and boxes have rectangles reaching into the middle column (their click area): end
-     * them where the middle column starts, or they take the clicks meant for the new boxes */
+     * them where the middle column starts, or they take the clicks meant for the new boxes. Only the Video tab's
+     * controls (ids 3011-3032): form 5 also holds the Audio and Interface tabs, whose Network Adapter Options
+     * title and Adapter Selection box (3370-3372) sit in the same rows and must keep their width. */
     for (size_t i = 0; i < n; i++) {
         uint8_t *e = a[i];
-        if (!e || EI(e, 0x108) != 5 || EF(e, 0x14) >= left || EF(e, 0x18) <= left) continue;
+        if (!e || EI(e, 0x108) != 5 || EI(e, 0x104) < 3011 || EI(e, 0x104) > 3032) continue;
+        if (EF(e, 0x14) >= left || EF(e, 0x18) <= left) continue;
         if (EF(e, 0x1c) < tops[0] - 0.01f || EF(e, 0x1c) > EF(vs, 0x1c) + 0.01f) continue;
         d9log("ui: control %d right edge %.3f -> %.3f", EI(e, 0x104), EF(e, 0x18), left - 0.002f);
         EF(e, 0x18) = left - 0.002f;

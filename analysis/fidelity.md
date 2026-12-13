@@ -138,6 +138,23 @@ Colour keying under D7VK (2026-12-13):
 - Never seen in use: with a probe on every draw path, no keyed texture was drawn with keying on in the menus,
   the single-player screens, the Scenario Editor or a match. ck_probe (d3d7shim.c) logs it if it ever happens.
 
+More screens against DX7 (2026-12-13; re-work/shots/2026-12-13/sp-dx7, xt-dx7 vs xt-d9):
+- Pixel-identical: Play Campaign, Roman Campaign, Game Setup (random map), Learning Scenarios, the Audio tab,
+  the Interface tab, the Civilization Builder, Game Tools and the Campaign Editor.
+- Found and fixed: the Interface tab's Network Adapter Options title and Adapter Selection box (controls
+  3370-3372, form 5) were cut to a third of their width. uiopts.c trims the right edges of the Video tab's
+  left-column controls so they don't take the clicks meant for our option boxes, and it trimmed every form-5
+  control in those rows, including the other tabs' (form 5 holds all three tabs). It now trims only the Video
+  tab's controls (ids 3011-3032). Our boxes still take their clicks.
+
+In-game noise floor (2026-12-13): a second DX7 run of the A/B save against the first differs on about 210000
+pixels per shot (190000 by more than 1 level, 150000 by more than 5): water, trees, units. Ours against DX7 has
+the same counts above 1 level, plus about 180000 pixels off by exactly 1 that are stable under DX7. Those are
+on the terrain, +1 and -1 in equal numbers in every area, so they come from sampling, not lighting. Native
+16-bit textures (tried) don't change them. DX7 fills the same vertex layout (position, colour, uv) and the GPU
+transforms both, so the likely cause is the two DXVK builds: D7VK embeds its own, and ours is Proton's
+d3d9.dll. Not fixable from the renderer without changing the prefix.
+
 ## Checked and matching
 - Slot 13 Draw(polys): world matrix set to identity, CLIPPING TRUE, vertex conversion, scene_polys += n.
 - Slots 17, 20 (the first vertex's UV is rescaled) and 21 (the UV rescale is written back, GE_NOTEX).
