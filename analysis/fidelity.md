@@ -155,6 +155,16 @@ on the terrain, +1 and -1 in equal numbers in every area, so they come from samp
 transforms both, so the likely cause is the two DXVK builds: D7VK embeds its own, and ours is Proton's
 d3d9.dll. Not fixable from the renderer without changing the prefix.
 
+Window slots (2026-12-13), audited against DX7 but kept different where our window handling is deliberate:
+- Capture (scr 0, 0x1000d501): DX7 calls SetCooperativeLevel (0x413 exclusive, or 0x408 normal) and sets the
+  screen's +0x3d to the fullscreen flag (0 on failure, returning 1). Ours sets the same byte (Screen.fullscreen)
+  and leaves the cooperative level alone; the multi-screen rules (0xd for a second screen not on the desktop)
+  can't arise with one screen.
+- SetMode (scr 18, 0x1000dea5): DX7 changes the display mode only while +0x3d is 1, and then stores the index
+  at +0x38 even if SetDisplayMode failed. With +0x3d 0 it returns 0 and keeps the old index. Ours always
+  stores the index, because our windowed and borderless modes render at the chosen resolution and scale it.
+- CreateAWindow (scr 2): our own window (borderless, windowed, scaled); not compared.
+
 ## Checked and matching
 - Slot 13 Draw(polys): world matrix set to identity, CLIPPING TRUE, vertex conversion, scene_polys += n.
 - Slots 17, 20 (the first vertex's UV is rescaled) and 21 (the UV rescale is written back, GE_NOTEX).
