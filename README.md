@@ -19,9 +19,8 @@ with this setup:
 
 It hasn't been tested on Windows, on other GPUs, or without dreXmod yet. Reports are welcome.
 
-Two differences from DX7 are deliberate:
-- The intro movies are scaled to fit the screen. DX7 shows them at 640x480 in the top-left corner.
-- The Video Card list names the d3d9 implementation in use, for example "NVIDIA GeForce RTX 3070 (DXVK)".
+One difference from DX7 is deliberate: the Video Card list names the d3d9 implementation in use, for
+example "NVIDIA GeForce RTX 3070 (DXVK)".
 
 ## Install
 

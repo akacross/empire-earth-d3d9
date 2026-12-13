@@ -99,8 +99,9 @@ in the menus or a match.
   - DX7 RenderFrame stretches the frame over the whole back surface through CopyTo (a DirectDraw stretch Blt),
     aspect not kept, for every movie. The rectangle constructor (0x1000235c) sets byte 0x5d ("use my
     rectangle") and then calls Initialize (0x10002535), which clears it, so RenderFrame never takes the
-    rectangle branch. An earlier note here said the intro sat in the top-left 640x480 under DX7. That was
-    wrong: re-work/shots/intro-1 was taken with our renderer.
+    rectangle branch. Ours does the same. An earlier note here said the intro sat in the top-left 640x480
+    under DX7. That was wrong: re-work/shots/intro-1 was taken with our renderer. The user had asked for the
+    intro scaled with its aspect kept on that belief; once it was corrected they chose DX7's stretch (2026-12-13).
   - GetIsReady returns byte 0x5b (set after the first frame is copied), GetIsPlaying 0x58, GetJustStarted 0x5c;
     0x5a means finished (last frame, non-looping) and feeds ShouldStop. Ours matches.
   - Sound: Bink on the engine mixer's IDirectSound, as DX7. Checked with the test hook (D9R_TESTMOVIE, now
@@ -108,7 +109,6 @@ in the menus or a match.
     MadDocSoftware.bik play to the end, no exceptions.
 
 ## Intentional deviations
-- The intro (rectangle 0,0-640,480, the only movie the engine plays) is scaled to fit the screen with its aspect kept, centred with black bars (1920x1080: 240,0-1680,1080). DX7 stretches it over the whole screen. Asked for by the user when we believed DX7 drew it at 640x480 in the top-left (see Movies above). Every other movie is stretched as DX7 does.
 - The screen name (the game's Video Card list) gets the d3d9.dll implementation appended, e.g. "NVIDIA GeForce RTX 3070 (DXVK)". It is read from that module: "WineD3D" for a Wine builtin, else its version resource ProductName ("DXVK"), nothing for Microsoft's. Asked for by the user. DX7 shows the DirectDraw device description only.
 - ZENABLE is only set when a z-buffer exists.
 - Apart from the two DX7 early-outs above, the setters always mirror state to the device, with no cache early-outs.
