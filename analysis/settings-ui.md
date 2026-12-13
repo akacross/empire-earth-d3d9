@@ -145,7 +145,9 @@ How it works (Low-Level Engine.dll):
   click.
 - **Click areas:** the left column's radios and boxes had rectangles reaching into the middle column, and they
   took the clicks (the first test click picked Model Detail Low; Cancel undid it). Their right edges now end
-  where the middle column starts. Their visible text is short, so nothing looks different.
+  where the middle column starts. Their visible text is short, so nothing looks different. Only the Video
+  tab's controls (ids 3011-3032) are trimmed: form 5 also holds the Audio and Interface tabs, and trimming by
+  row alone cut the Interface tab's Network Adapter Options controls (3370-3372) short (fixed in 519ea9b).
 
 Screenshots:
 - `re-work/shots/ui3/__wait/settings.png`: the first drawn version.
