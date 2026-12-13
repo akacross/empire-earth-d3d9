@@ -139,8 +139,9 @@ Colour keying under D7VK (2026-12-13):
   the single-player screens, the Scenario Editor or a match. ck_probe (d3d7shim.c) logs it if it ever happens.
 
 More screens against DX7 (2026-12-13; re-work/shots/2026-12-13/sp-dx7, xt-dx7 vs xt-d9):
-- Pixel-identical: Play Campaign, Roman Campaign, Game Setup (random map), Learning Scenarios, the Audio tab,
-  the Interface tab, the Civilization Builder, Game Tools and the Campaign Editor.
+- Pixel-identical: Play Campaign, Roman Campaign, Game Setup (random map), Learning Scenarios, Play Scenario,
+  Play Saved Game (re-work/tools-local/sp2.sh), the Audio tab, the Interface tab, the Civilization Builder,
+  Game Tools and the Campaign Editor.
 - Found and fixed: the Interface tab's Network Adapter Options title and Adapter Selection box (controls
   3370-3372, form 5) were cut to a third of their width. uiopts.c trims the right edges of the Video tab's
   left-column controls so they don't take the clicks meant for our option boxes, and it trimmed every form-5
