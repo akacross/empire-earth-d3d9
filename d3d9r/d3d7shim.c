@@ -4,7 +4,12 @@
  * Most render states kept their numbers in D3D9. Texture filtering and addressing moved from
  * texture stage states to sampler states, and the mip filter values shifted down by one.
  * D3D7 colour keying (no D3D9 equivalent) is emulated: colour-keyed texels get alpha 0 at
- * upload (surface.c) and an alpha test discards them while COLORKEYENABLE is on. */
+ * upload (surface.c) and an alpha test discards them while COLORKEYENABLE is on.
+ * D7VK (the game's ddraw.dll) keys differently: its fixed-function shader fetches the nearest mip-0 texel,
+ * discards the pixel if that texel is in the key's range, and otherwise uses the filtered colour with the
+ * texture's own alpha (src/d3d9/shaders/d3d9_fixed_function_frag.glsl, sampleTexture). With filtering on, the
+ * edges differ by up to half a texel. The engine has not been seen to draw a keyed texture with keying on
+ * (menus, single-player screens, the editor, a match); ck_probe logs it if it ever does. */
 #include "d9r.h"
 
 #define D7RS_ANTIALIAS          2
@@ -46,11 +51,26 @@ void d7_apply_colorkey(DevState *s, int tex_has_ck)
     g_last_ck = tex_has_ck;
     apply_alpha(s, tex_has_ck);
 }
-/* A keyed texture drawn with COLORKEYENABLE off while alpha blending or the alpha test is on is the one case where
-   our upload (keyed texels baked to alpha 0) and DX7 (keyed texels keep their own alpha) give different pixels.
-   Logs the first such draws per site. */
+/* The two cases where our colour keying and DX7's give different pixels: a keyed texture drawn with keying on
+   (D7VK keys by the nearest texel, see the top of this file), and one drawn with COLORKEYENABLE off while alpha
+   blending or the alpha test is on (our keyed texels are baked to alpha 0; DX7's keep their own alpha).
+   Logs the first such draws. */
+uint32_t g_ckinfo[9];
 void ck_probe(DevState *s, const char *site)
 {
+    if (g_last_ck && s->colorkey_rs) {            /* distinct keyed draws with keying on: where D7VK's keying differs */
+        static uint32_t seen[64][4]; static int nseen;
+        uint32_t k[4] = {(uint32_t)(uintptr_t)site, g_ckinfo[0] | g_ckinfo[7] << 8 | g_ckinfo[3] << 16,
+                         g_ckinfo[4] | g_ckinfo[5] << 4 | g_ckinfo[6] << 8 | s->rs[27] << 12 | s->rs[15] << 13,
+                         s->rs[19] | s->rs[20] << 8 | s->rs[25] << 16 | s->rs[24] << 20};
+        for (int i = 0; i < nseen; i++) if (!memcmp(seen[i], k, sizeof k)) return;
+        if (nseen >= 64) return;
+        memcpy(seen[nseen++], k, sizeof k);
+        d9log("keyed draw (%s): fmt %u %ux%u levels %u key %06x, filter min %u mag %u mip %u, ops c%u a%u, blend %lu (%lu/%lu), alpha test %lu (func %lu ref %lu)",
+              site, g_ckinfo[0], g_ckinfo[1], g_ckinfo[2], g_ckinfo[3], g_ckinfo[8], g_ckinfo[4], g_ckinfo[5], g_ckinfo[6],
+              g_ckinfo[7] >> 4, g_ckinfo[7] & 15, s->rs[27], s->rs[19], s->rs[20], s->rs[15], s->rs[25], s->rs[24]);
+        return;
+    }
     if (!g_last_ck || s->colorkey_rs || !(s->rs[27] || s->rs[15])) return;
     static int n;
     if (n++ >= 12) return;

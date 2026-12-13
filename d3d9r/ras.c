@@ -849,6 +849,11 @@ void TC SLOT(ras, 61)(void *self, uint8_t *tex, unsigned long id)        /* SetT
     d7_tss(s, 1, D3DTSS_COLOROP, D3DTOP_DISABLE);
     d7_tss(s, 1, D3DTSS_ALPHAOP, D3DTOP_DISABLE);
     Surf *top = surf ? (surf->parent ? surf->parent : surf) : NULL;
+    if (top && top->has_ck) {                     /* the bound keyed texture, for ck_probe's log */
+        int lv = 1; for (Surf *l = top->attached; l && l->parent == top; l = l->attached) lv++;
+        g_ckinfo[0] = top->desc.fmt; g_ckinfo[1] = top->desc.width; g_ckinfo[2] = top->desc.height; g_ckinfo[3] = lv;
+        g_ckinfo[4] = mn; g_ckinfo[5] = mg; g_ckinfo[6] = mp; g_ckinfo[7] = cm << 4 | am; g_ckinfo[8] = top->ckpacked;
+    }
     d7_apply_colorkey(s, top && top->has_ck);
     tex[0x6a] = 0;                                /* DX7 0x1000bf2d: the texture's states are applied */
 }

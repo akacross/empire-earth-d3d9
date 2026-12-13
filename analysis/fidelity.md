@@ -128,6 +128,16 @@ Fourth round, text edges (2026-12-13):
   unchanged and match DX7 exactly. In a match, pixels off by more than 1 level went down about 2%.
   The remaining 1-level differences there split evenly between +1 and -1 (animation).
 
+Colour keying under D7VK (2026-12-13):
+- D7VK, the game's ddraw.dll, emulates D3D7 colour keys in its fixed-function shader (WinterSnowfall/d7vk,
+  devel branch: src/d3d9/shaders/d3d9_fixed_function_frag.glsl, sampleTexture). It fetches the nearest mip-0
+  texel, discards the pixel when all four channels are in the key's range, and otherwise uses the filtered
+  sample with the texture's own alpha. Only stage 0, only with COLORKEYENABLE on and DDSD_CKSRCBLT set.
+- Ours bakes keyed texels to alpha 0 and uses an alpha test, so with filtering on a sprite's edge can differ by
+  up to half a texel.
+- Never seen in use: with a probe on every draw path, no keyed texture was drawn with keying on in the menus,
+  the single-player screens, the Scenario Editor or a match. ck_probe (d3d7shim.c) logs it if it ever happens.
+
 ## Checked and matching
 - Slot 13 Draw(polys): world matrix set to identity, CLIPPING TRUE, vertex conversion, scene_polys += n.
 - Slots 17, 20 (the first vertex's UV is rescaled) and 21 (the UV rescale is written back, GE_NOTEX).

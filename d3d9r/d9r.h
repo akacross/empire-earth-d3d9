@@ -219,6 +219,7 @@ void d7_tss(DevState *s, DWORD stage, DWORD type, DWORD value);
 void d7_reset_cache(DevState *s);
 void d7_apply_colorkey(DevState *s, int tex_has_ck);
 void ck_probe(DevState *s, const char *site);
+extern uint32_t g_ckinfo[9];                  /* the bound keyed texture, for ck_probe */
 extern const uint8_t g_gdi_ramp[17];
 int gdi_level(uint8_t v);
 uint32_t gdi_aa_pixel(uint32_t dst, uint32_t text, int level);
