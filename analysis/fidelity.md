@@ -155,7 +155,9 @@ crown's Custom Civilization view is pixel-identical (ig3.sh). The chat box (head
 opaque input field; its translucent panel differs only by the world behind it. Quitting the match (Game
 Menu > Quit this Game > Yes) leads to the Post Game Statistics: all seven tabs (Summary, Military, Economy,
 Society, Timeline with its graph, Epoch, Miscellaneous) are pixel-identical (re-work/tools-local/stats.sh,
-shots st-dx7 vs st-d9). Quitting writes no save. The world
+shots st-dx7 vs st-d9). Quitting writes no save. The in-game Game Settings (Game Menu > Game Settings,
+re-work/tools-local/gs.sh, left with Cancel): Audio and Interface are pixel-identical; Video differs only by
+our own boxes (the left column and the antialiasing box that DX7 keeps hidden, settings-ui.md). The world
 keeps animating behind "GAME PAUSED" (DX7 against itself differs by 154000 pixels), so it isn't compared.
 
 In-game noise floor (2026-12-13): a second DX7 run of the A/B save against the first differs on about 210000
