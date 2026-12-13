@@ -28,12 +28,17 @@ static const Fmt FMT[12] = {
 
 static const Fmt *fmtof(uint32_t f) { return f < 12 ? &FMT[f] : &FMT[1]; }
 
+/* a channel to 8 bits by repeating its bits (5-bit 28 -> 231, not the rounded 230). DX7 keeps 16-bit textures
+   16-bit and the GPU expands them this way: the Scenario Editor's 565 panel under DX7 is bit-replicated. */
 static inline uint32_t expand(uint32_t px, uint32_t mask)
 {
     if (!mask) return 255;
-    int shift = __builtin_ctz(mask);
-    uint32_t v = (px & mask) >> shift, max = mask >> shift;
-    return (v * 255 + max / 2) / max;
+    int shift = __builtin_ctz(mask), n = __builtin_popcount(mask);
+    uint32_t v = (px & mask) >> shift;
+    if (n >= 8) return v >> (n - 8);
+    uint32_t out = v << (8 - n);
+    for (int k = n; k < 8; k += n) out |= out >> n;
+    return out;
 }
 static inline uint32_t to_argb(const Fmt *f, uint32_t px)
 {

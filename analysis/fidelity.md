@@ -117,6 +117,17 @@ Fourth round, text edges (2026-12-13):
   takes about 11-17 us (lookup, upload, copy, draw) against about 27 us for the old blend.
 - `D9R_TEXTBLEND=0`, or ctl `textblend 0`, turns the old blend back on for comparison.
 
+16-bit textures (2026-12-13):
+- DX7 creates textures in the surface's own format, so a 16-bit texture stays 16-bit and the GPU expands each
+  channel by repeating its bits (5-bit 28 -> 231). We upload every texture as A8R8G8B8 and expanded with
+  rounding (28 -> 230). The Scenario Editor's bottom panel is R5G6B5: 76% of its pixels under DX7 are
+  bit-replicated 565 values, 76% of ours were rounded ones, and about 56000 of its pixels were 1 level off.
+- Now surface.c expands by bit replication (textures and CPU format conversions). The editor panel matches DX7
+  exactly (re-work/shots/2026-12-13/ed-dx7 vs ed-d9). In the editor's sea view, pixels more than 1 level from
+  DX7 went from 219165 to 49659 (the rest is water animation). Menus and the single-player sub-screens are
+  unchanged and match DX7 exactly. In a match, pixels off by more than 1 level went down about 2%.
+  The remaining 1-level differences there split evenly between +1 and -1 (animation).
+
 ## Checked and matching
 - Slot 13 Draw(polys): world matrix set to identity, CLIPPING TRUE, vertex conversion, scene_polys += n.
 - Slots 17, 20 (the first vertex's UV is rescaled) and 21 (the UV rescale is written back, GE_NOTEX).
