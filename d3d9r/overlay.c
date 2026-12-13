@@ -147,7 +147,7 @@ long TC SLOT(ras, 25)(void *self, uint8_t *m, unsigned long id, unsigned char al
 }
 
 /* ---------------------------------------------------------------- DrawTerrainHighlight(mesh, rect, id, alt, colour, alpha) */
-static DWORD c8(float f) { long v = lroundf(f * 255.0f); return (DWORD)v & 0xff; }
+#define c8 d7_c255   /* DX7 0x1000665d: fistp, no mask */
 long TC SLOT(ras, 26)(void *self, uint8_t *m, const int32_t *rect, unsigned long id, unsigned char alt,
                       const GEColor *col, float alpha)
 {

@@ -152,7 +152,10 @@ Surf *surf_new(Screen *scr, const GESurfDesc *d, SurfKind kind)
     if (!s) return NULL;
     s->base.vt = srf_vtbl;
     s->base.refcount = 1;
+    s->ck = (GEColor){1.0f, 1.0f, 1.0f};          /* DX7Surface ctor 0x1000ed72: transparency colour starts white (no key set) */
     s->desc = *d;
+    if (d->colorkey) s->has_ck = 1;               /* DX7 CreateSurface 0x1000d82c: DDSD_CKSRCBLT with a zeroed key, so black
+                                                     is keyed out until SetTransparencyColor (which still reports white) */
     s->screen = scr;
     s->kind = kind;
     s->dirty = 1;
@@ -629,9 +632,10 @@ static long fill(Surf *s, const RECT *r0, const GEColor *c, float a)
 static long fill_(Surf *s, const RECT *r0, const GEColor *c, float a)
 {
     if (s->kind == SK_BACK) {
-        uint32_t argb = (uint32_t)lroundf(a * 255) << 24 | (uint32_t)lroundf(c->r * 255) << 16 |
-                        (uint32_t)lroundf(c->g * 255) << 8 | (uint32_t)lroundf(c->b * 255);
-        return ras_fill_back(s, r0, argb);
+        /* DX7 Clear (0x1000ef11/0x1000ee83) packs with the engine's GEPackColor for the surface's format */
+        const Fmt *f = fmtof(s->desc.fmt);
+        uint32_t px = fmt_pack(s->desc.fmt, c, a);
+        return ras_fill_back(s, r0, f->bpp == 32 ? px : to_argb(f, px));
     }
     View v; D3DLOCKED_RECT lr;
     g_via_line = __LINE__;
@@ -772,20 +776,21 @@ unsigned long TC SLOT(srf, 8)(void *self) { return S->pitch * S->desc.height; }
 void *TC SLOT(srf, 9)(void *self, unsigned long i) { return i == 0 ? S->attached : NULL; }
 unsigned long TC SLOT(srf, 10)(void *self) { return S->attached ? 1 : 0; }
 unsigned long TC SLOT(srf, 11)(void *self) { return S->pitch; }
-unsigned long TC SLOT(srf, 12)(void *self) { return S->desc.height; }
+#define RD (S->parent ? &S->rdesc : &S->desc)     /* what DX7 reports (mip levels differ) */
+unsigned long TC SLOT(srf, 12)(void *self) { return RD->height; }
 unsigned char TC SLOT(srf, 13)(void *self) { return S->desc.renderable3d; }
 unsigned char TC SLOT(srf, 14)(void *self) { return (unsigned char)S->textlocked; }
 unsigned char TC SLOT(srf, 15)(void *self) { return S->desc.colorkey; }
 void *TC SLOT(srf, 16)(void *self) { return S->locked ? S->bits : NULL; }
 void *TC SLOT(srf, 17)(void *self) { return S->screen; }
 unsigned long TC SLOT(srf, 18)(void *self) { return S->desc.fmt; }
-unsigned long TC SLOT(srf, 19)(void *self) { return S->desc.depth; }
+unsigned long TC SLOT(srf, 19)(void *self) { return RD->depth; }
 unsigned long TC SLOT(srf, 20)(void *self) { return S->desc.dynamic; }
-void *TC SLOT(srf, 21)(void *self) { return &S->desc; }
+void *TC SLOT(srf, 21)(void *self) { return RD; }
 HDC TC SLOT(srf, 22)(void *self) { return S->kind == SK_BACK ? S->backdc : S->dc; }
 void *TC SLOT(srf, 23)(void *self) { return &S->ck; }
-unsigned long TC SLOT(srf, 24)(void *self) { return S->desc.type; }
-unsigned long TC SLOT(srf, 25)(void *self) { return S->desc.width; }
+unsigned long TC SLOT(srf, 24)(void *self) { return RD->type; }
+unsigned long TC SLOT(srf, 25)(void *self) { return RD->width; }
 
 long TC SLOT(srf, 26)(void *self)                         /* Lock */
 {

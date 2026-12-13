@@ -6,7 +6,8 @@
  *
  * DX7 decoded on its own thread (PlayBink) straight into a system-memory DX7Surface the size of the
  * movie, signalled an event per frame, and RenderFrame (main thread) waited for that event and then
- * CopyTo'd the surface onto the back buffer: the full back buffer, or the rectangle given to CreateMovie.
+ * CopyTo'd the surface onto the back buffer, stretched over all of it: the rectangle constructor sets byte
+ * 0x5d ("use my rectangle") and then calls Initialize, which clears it, so the rectangle is never used.
  * Sound goes through Bink's DirectSound output on the engine mixer's IDirectSound (SEMixer vt+0xa8).
  *
  * Here the thread decodes into a private 32-bit buffer under a critical section; RenderFrame copies it
@@ -205,7 +206,14 @@ unsigned char TC SLOT(mov, 2)(void *self) { return (unsigned char)M->looping; }
 unsigned char TC SLOT(mov, 3)(void *self) { return (unsigned char)(M->playing != 0); }
 unsigned char TC SLOT(mov, 4)(void *self) { return (unsigned char)(M->ready != 0); }
 unsigned char TC SLOT(mov, 5)(void *self) { return (unsigned char)(M->just_started != 0); }
-void TC SLOT(mov, 7)(void *self) { M->stop = 1; }
+/* Stop: DX7 0x10002962 sets the stop flag and waits (INFINITE) for the event PlayBink sets as its last act, after
+   clearing "playing", BinkClose and clearing "just started". Waiting for our thread to end gives the same state. */
+void TC SLOT(mov, 7)(void *self)
+{
+    M->stop = 1;
+    if (M->thread) WaitForSingleObject(M->thread, 10000);
+    M->just_started = 0;
+}
 
 __attribute__((optimize("no-partial-inlining")))
 long TC SLOT(mov, 6)(void *self)                           /* RenderFrame */
@@ -233,17 +241,12 @@ long TC SLOT(mov, 6)(void *self)                           /* RenderFrame */
     }
     LeaveCriticalSection(&M->cs);
     if (!M->surf) return GE_FAIL;
-    RECT sr = {0, 0, (LONG)M->w, (LONG)M->h}, dr;
-    if (M->has_rect)
-        dr = (RECT){lroundf(M->rect.left), lroundf(M->rect.top), lroundf(M->rect.right), lroundf(M->rect.bottom)};
-    else
-        dr = (RECT){0, 0, (LONG)s->bbw, (LONG)s->bbh};
-    /* Deliberate deviation from DX7 (asked for by the user): the intro (EE-AOC 0x5439b5) plays in the
-     * rectangle 0,0-640,480, which filled the screen in the 640x480 mode the game was made for. DX7 copies
-     * the frame into that rectangle as it is, so on a larger screen the intro sits small in the top-left.
-     * Here that rectangle is scaled to fit the screen instead, aspect kept, centred, black bars. */
-    if (M->has_rect && dr.left == 0 && dr.top == 0 && dr.right == 640 && dr.bottom == 480 &&
-        (s->bbw > 640 || s->bbh > 480)) {
+    RECT sr = {0, 0, (LONG)M->w, (LONG)M->h}, dr = {0, 0, (LONG)s->bbw, (LONG)s->bbh};   /* DX7: always the whole back surface */
+    /* Deliberate deviation from DX7 (asked for by the user): the intro (EE-AOC 0x5439b5, rectangle 0,0-640,480,
+     * the only movie the engine plays) is scaled to fit the screen with its aspect kept, centred, black bars.
+     * DX7 stretches it over the whole screen (see above). */
+    if (M->has_rect && lroundf(M->rect.left) == 0 && lroundf(M->rect.top) == 0 && lroundf(M->rect.right) == 640 &&
+        lroundf(M->rect.bottom) == 480 && (s->bbw > 640 || s->bbh > 480)) {
         float k = fminf((float)s->bbw / 640.0f, (float)s->bbh / 480.0f);
         LONG w = lroundf(640.0f * k), h = lroundf(480.0f * k);
         LONG x = ((LONG)s->bbw - w) / 2, y = ((LONG)s->bbh - h) / 2;

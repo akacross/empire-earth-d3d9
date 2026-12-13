@@ -145,7 +145,7 @@ long TC SLOT(ras, 75)(void *self, uint8_t *m, unsigned long id, float lod_scale,
             float w = F(vp, 0x18) - F(vp, 0x14);   /* viewport right - left */
             float px = E.Ras_GetPixelSize(self, m, vp, xf, scale, ortho);
             float f = 800.0f / w * px / lod_scale;
-            if (f > 1.0f) f = 1.0f;
+            if (!(f <= 1.0f)) f = 1.0f;           /* DX7 fcomp/jae: NaN also becomes 1, i.e. LOD 0 */
             lod = (uint32_t)lrintf((1.0f - f) * (float)nlod);
             if (lod >= nlod - 1) lod = nlod - 1;
         }

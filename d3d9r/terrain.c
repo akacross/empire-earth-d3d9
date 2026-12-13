@@ -197,10 +197,10 @@ void TC SLOT(ras, 67)(void *self, uint8_t *m, uint8_t *vp, float dt, unsigned ch
     memcpy(&pl[0], vp + 0x50, sizeof(Plane));
     memcpy(&pl[1], vp + 0x68, sizeof(Plane));
     float znear = F(vp, 0x264), zfar = F(vp, 0x270);
-    float a = atanf(F(vp, 0x268) * tanf(F(vp, 0x25c) * 0.5f) / (F(vp, 0x26c) - 1.0f));
-    V3 n = {0, cosf(1.5707964f - a), cosf(a)};
-    float len = sqrtf(n.y * n.y + n.z * n.z);
-    if (len > 0) { n.y /= len; n.z /= len; }
+    /* DX7 0x100077ef: the engine's UMTan/UMArcTan/UMCos, not libm (their approximations move the culling planes) */
+    float a = E.UMArcTan((float)((double)F(vp, 0x268) * (double)E.UMTan(F(vp, 0x25c) * 0.5f) / ((double)F(vp, 0x26c) - 1.0)));
+    V3 n = {0, E.UMCos(1.5707964f - a), E.UMCos(a)};
+    E.Vec_Normalize(&n);                           /* DX7 calls GEVector::Normalize here */
     pl[3] = (Plane){{0, 0, 0}, n};
     pl[2] = (Plane){{0, 0, 0}, {n.x, n.y, -n.z}};
 
@@ -365,16 +365,54 @@ long TC SLOT(ras, 27)(void *self, uint8_t *m, unsigned long id, unsigned char al
     return rv;
 }
 
+/* No visible tile rows (DX7 0x10004f04, the GetNumVisibleTileRows == 0 branch): an opaque black ground plane
+ * around the camera, out to the far distance, in camera space. Each step is rounded to a float where DX7 stores
+ * one (x87 at 53-bit precision, then fstp). */
+static float fm(float a, float b) { return (float)((double)a * (double)b); }
+static float fa(float a, float b) { return (float)((double)a + (double)b); }
+static long ground_plane(void *self, DevState *s, GEScreenRecord *rc, unsigned long id)
+{
+    static int logged;
+    const uint8_t *vp = rc->viewport;
+    V3 up = {0, 1, 0}, rt = {1, 0, 0}, F3, R3;
+    E.Xform_ApplyVec(vp + 0xb0, &up, &F3); F3.z = 0; E.Vec_Normalize(&F3);   /* horizontal forward */
+    E.Xform_ApplyVec(vp + 0xb0, &rt, &R3); R3.z = 0; E.Vec_Normalize(&R3);   /* horizontal right */
+    float cx = F(vp, 0xbc), cy = F(vp, 0xcc), zf = F(vp, 0x270);
+    float z2 = fm(zf, zf);
+    float d = (float)sqrt((double)z2 + (double)z2);
+    /* the near edge is 7.071067 ahead of the camera position, the far one d ahead; both 1000 to each side */
+    float ahead[3] = {0.0f, 7.071066856384277f, d};
+    V3 P[6];
+    for (int k = 0; k < 3; k++) {
+        float qx = k ? fa(fm(F3.x, ahead[k]), cx) : cx, qy = k ? fa(fm(F3.y, ahead[k]), cy) : cy, qz = k ? fm(F3.z, ahead[k]) : 0.0f;
+        for (int side = 0; side < 2; side++) {
+            float w = side ? 1000.0f : -1000.0f;
+            V3 p = {fa(fm(R3.x, w), qx), fa(fm(R3.y, w), qy), k ? fa(fm(R3.z, w), qz) : fm(R3.z, w)};
+            E.Xform_ApplyPt(vp + 0xf0, &p, &P[k * 2 + side]);
+        }
+    }
+    rc->scene_polys += 4;
+    ((void (TC *)(void *, void *, unsigned long))VT(self)[61])(self, NULL, id);
+    d7_rs(s, 136, TRUE);
+    static const int order[12] = {2, 3, 0, 3, 1, 0, 4, 5, 2, 5, 3, 2};
+    Vtx v[12];
+    for (int i = 0; i < 12; i++) v[i] = (Vtx){P[order[i]].x, P[order[i]].y, P[order[i]].z, 0, 0, 0, 0xff000000, 0, 0};
+    IDirect3DDevice9_SetFVF(s->dev, VTX_FVF);
+    IDirect3DDevice9_DrawPrimitiveUP(s->dev, D3DPT_TRIANGLELIST, 4, v, sizeof(Vtx));
+    if (logged < 3) { logged++; d9log("terrain: no visible rows, black ground plane drawn (as DX7)"); }
+    return GE_OK;
+}
+
 static int g_terrain_logged;
 long TC SLOT(ras, 14)(void *self, uint8_t *m, unsigned long id, unsigned char alt_proj)   /* Draw(GETerrainMesh&) */
 {
     DevState *s = dst(R, id);
     GEScreenRecord *rc = rec(R, id);
     if (!s->dev) return GE_LOST;
-    if (!E.Mesh_VisibleRows(m)) return GE_OK;    /* DX7 then draws a flat fallback plane; not needed yet */
     if (!s->in_scene && SUCCEEDED(IDirect3DDevice9_BeginScene(s->dev))) s->in_scene = 1;
 
     terrain_xforms(s, rc, alt_proj);
+    if (!E.Mesh_VisibleRows(m)) return ground_plane(self, s, rc, id);
     IDirect3DDevice9_SetFVF(s->dev, VTX_FVF);
     if (g_opt_water >= 3) { wrec_main(rc); g_wrec_terrain = 1; }
 

@@ -155,6 +155,7 @@ static void fill_pp(D3DPRESENT_PARAMETERS *pp, DevState *s, int zbuf, int vsync)
     pp->AutoDepthStencilFormat = D3DFMT_D24S8;
     pp->Flags = D3DPRESENTFLAG_LOCKABLE_BACKBUFFER;
     pp->PresentationInterval = vsync ? D3DPRESENT_INTERVAL_ONE : D3DPRESENT_INTERVAL_IMMEDIATE;
+    s->vsync_cur = vsync != 0;
 }
 
 static GESurfDesc mkdesc(uint32_t type, uint32_t fmt, uint32_t w, uint32_t h, uint32_t depth)
@@ -442,12 +443,19 @@ static void replay_states(DevState *s)
     s->tex_bound = NULL;
 }
 
+static int do_reset(Ras *r, unsigned long id);
 static int try_reset(Ras *r, unsigned long id)
 {
     DevState *s = dst(r, id);
     HRESULT hr = IDirect3DDevice9_TestCooperativeLevel(s->dev);
     if (hr == D3DERR_DEVICELOST) return 0;
     if (hr != D3DERR_DEVICENOTRESET && hr != D3D_OK) return 0;
+    return do_reset(r, id);
+}
+static int do_reset(Ras *r, unsigned long id)
+{
+    DevState *s = dst(r, id);
+    HRESULT hr;
     ms_drop(s);
     gamma_device_gone(); water_device_gone();     /* their DEFAULT-pool textures must go before Reset */
     if (s->back->d3dsurf) { IDirect3DSurface9_Release(s->back->d3dsurf); s->back->d3dsurf = NULL; }
@@ -606,6 +614,12 @@ void ctl_hook(DevState *s)
         else if (!strcmp(cmd, "ui")) { extern int uiopts_apply(void); uiopts_apply(); continue; }
         else if (!strcmp(cmd, "char")) { PostMessageA(s->hwnd, WM_CHAR, (WPARAM)a, 1); resume = now + 60; }   /* text fields */
         else if (!strcmp(cmd, "wait")) resume = now + (DWORD)a;
+        else if (!strcmp(cmd, "fpu")) {               /* the game thread's x87 control word (precision bits 8-9: 0 = 24-bit, 2 = 53, 3 = 64) */
+            unsigned short cw; __asm__ volatile ("fnstcw %0" : "=m"(cw));
+            d9log("ctl: fpu control word %04x (precision %s, rounding %d)", cw,
+                  ((cw >> 8) & 3) == 0 ? "24-bit" : ((cw >> 8) & 3) == 2 ? "53-bit" : ((cw >> 8) & 3) == 3 ? "64-bit" : "?", (cw >> 10) & 3);
+            continue;
+        }
         else if (!strcmp(cmd, "probe")) { extern int g_probe; g_probe = 1; snprintf(follow, sizeof follow, "__probe_off\n"); resume = now + 1; }
         else if (!strcmp(cmd, "__probe_off")) { extern int g_probe; g_probe = 0; continue; }
         else if (!strcmp(cmd, "drag")) {             /* drag X0 Y0 X1 Y1: box select */
@@ -685,6 +699,12 @@ long TC SLOT(ras, 66)(void *self, unsigned long id)                      /* Show
         static int n;
         if (n++ < 5) d9log("Present: device lost");
         return try_reset(R, id) ? GE_OK : GE_LOST;
+    }
+    /* DX7 Flip (0x1000fa5e) reads rec+0x33e on every frame (NOVSYNC when it is clear). The engine sets it after
+       ActivateScreen and the intro forces it on, so a change is applied here: the next frame uses it. */
+    if (SUCCEEDED(hr) && (rc->wait_vsync != 0) != s->vsync_cur) {
+        d9log("vsync %s: resetting the device for the new present interval", rc->wait_vsync ? "on" : "off");
+        if (!do_reset(R, id)) return GE_LOST;
     }
     return GE_OK;
 }
@@ -786,7 +806,8 @@ void TC SLOT(ras, 61)(void *self, uint8_t *tex, unsigned long id)        /* SetT
     d7_tss(s, 0, 19, f[0x28 / 4]);
     d7_tss(s, 1, D3DTSS_COLOROP, D3DTOP_DISABLE);
     d7_tss(s, 1, D3DTSS_ALPHAOP, D3DTOP_DISABLE);
-    d7_apply_colorkey(s, surf && (surf->parent ? surf->parent : surf)->has_ck);
+    Surf *top = surf ? (surf->parent ? surf->parent : surf) : NULL;
+    d7_apply_colorkey(s, top && top->has_ck);
 }
 
 long TC SLOT(ras, 72)(void *self, void *t) { (void)self; (void)t; return GE_OK; }
@@ -1013,12 +1034,16 @@ long TC SLOT(ras, 13)(void *self, PArray *pa, unsigned long np, VArray *va, unsi
     (void)flag;
     DevState *s = dst(R, id);
     if (!s->dev) return GE_LOST;
-    if (!np || !nv) return GE_OK;
     EnterCriticalSection(&R->cs);
     set3d(R, id);
     IDirect3DDevice9_SetTransform(s->dev, D3DTS_WORLD, &IDENT);
     d7_rs(s, 136, TRUE);
     ((void (TC *)(void *, void *, unsigned long))VT(self)[61])(self, tex, id);
+    if (!np || !nv) {                              /* DX7 0x10003cca has no early-out: the states above are set, nothing is drawn */
+        rec(R, id)->scene_polys += np;
+        LeaveCriticalSection(&R->cs);
+        return GE_OK;
+    }
     Vtx *v = (Vtx *)va->data, *tmp = NULL;
     if (!va->color) {
         tmp = malloc(nv * sizeof(Vtx));
@@ -1265,8 +1290,10 @@ static long text_overlay(Ras *r, DevState *s, uint8_t *t, const GERect *clip)
     GdiFlush();
     SelectObject(g_tdc, of);
 
-    uint32_t fg = (uint32_t)(int)(tf[5] * 255.0f) << 16 | (uint32_t)(int)(tf[6] * 255.0f) << 8 | (uint32_t)(int)(tf[7] * 255.0f);
-    uint32_t bg = (uint32_t)(int)(tf[2] * 255.0f) << 16 | (uint32_t)(int)(tf[3] * 255.0f) << 8 | (uint32_t)(int)(tf[4] * 255.0f);
+#define T8(x) ((uint32_t)(int)((x) * 255.0f) & 0xff)   /* DX7 0x10003328: __ftol, each byte masked (as RGB() does) */
+    uint32_t fg = T8(tf[5]) << 16 | T8(tf[6]) << 8 | T8(tf[7]);
+    uint32_t bg = T8(tf[2]) << 16 | T8(tf[3]) << 8 | T8(tf[4]);
+#undef T8
     int opaque = !t[0x4c];
     int shadow = (*(uint32_t *)(font + 0x20) & 0x10) != 0;
     uint32_t shc = tf[5] + tf[6] + tf[7] <= 0.1f ? 0xffffff : 0x000000;   /* DX7: white shadow only under near-black text */
@@ -1277,14 +1304,20 @@ static long text_overlay(Ras *r, DevState *s, uint8_t *t, const GERect *clip)
         uint32_t *o = (uint32_t *)((uint8_t *)lr.pBits + yy * lr.Pitch);
         const uint32_t *m = g_tbits + yy * g_tw, *ms = yy > 0 ? g_tbits + (yy - 1) * g_tw : NULL;
         for (int xx = 0; xx < w; xx++) {
+            /* GDI's order under DX7: in OPAQUE mode each ExtTextOut fills its own cell first, so the shadow's
+               cell (offset 1,1) gets the background, then the shadow glyphs, then the main string's cell
+               covers all of that except a 1-pixel strip on the right and bottom */
             uint32_t px = 0;
-            if (opaque && xx >= PX && xx < PX + sz.cx && yy >= PY && yy < PY + sz.cy) px = 0xff000000 | bg;
-            if (shadow && ms && xx > 0) {
-                uint32_t c = ms[xx - 1], a = c & 255;
-                if (((c >> 8) & 255) > a) a = (c >> 8) & 255;
-                if (((c >> 16) & 255) > a) a = (c >> 16) & 255;
-                px = over(px, shc, a);
+            if (shadow) {
+                if (opaque && xx >= PX + 1 && xx < PX + 1 + sz.cx && yy >= PY + 1 && yy < PY + 1 + sz.cy) px = 0xff000000 | bg;
+                if (ms && xx > 0) {
+                    uint32_t c = ms[xx - 1], a = c & 255;
+                    if (((c >> 8) & 255) > a) a = (c >> 8) & 255;
+                    if (((c >> 16) & 255) > a) a = (c >> 16) & 255;
+                    px = over(px, shc, a);
+                }
             }
+            if (opaque && xx >= PX && xx < PX + sz.cx && yy >= PY && yy < PY + sz.cy) px = 0xff000000 | bg;
             uint32_t c = m[xx], a = c & 255;
             if (((c >> 8) & 255) > a) a = (c >> 8) & 255;
             if (((c >> 16) & 255) > a) a = (c >> 16) & 255;

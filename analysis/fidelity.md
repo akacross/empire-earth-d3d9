@@ -16,6 +16,34 @@ The audit read every implemented ras slot that sets device state against its DX7
 | CanDoCurrentState | SetTexture(vt[61]) then ValidateDevice | ValidateDevice only | as DX7 |
 | Text shadow (slots 15/16) | white shadow when r+g+b <= 0.1, black otherwise; the DC bk mode is restored | black when r+g+b > 1.5 | as DX7 |
 
+## Discrepancies found and fixed (2026-12-13 audit)
+Decompiles from REA (`rea decompile-all`, re-work/dx7-all/functions/0x<VA>.c). Checked in game against
+`D9R_DX7=1` on the same save: menus unchanged pixel for pixel, a match within 0.47% (all of it unit and
+cloud animation between runs).
+| Area | DX7 | Before | Now |
+|---|---|---|---|
+| Colour bytes (vertex SetColor 0x1000eb90/0x1000ec2c/0x1000ecba, overlay highlight 0x1000665d) | `fmul 255.0f`, stored as a float, then `fistp` (round half to even), no clamp or mask | rounded half away from zero, then clamped or masked | as DX7 (`d7_c255`) |
+| GetColor / GetOpacity (0x1000ea65, 0x1000eb0c) | byte times the float 1/255 (0x3b808081) | divided by 255 | as DX7 |
+| Text colours (slots 15/16, 0x10003328) | `__ftol(c*255)` (truncates), each byte masked | rounded | as DX7 |
+| Opaque text with a shadow | GDI fills the shadow string's cell (offset 1,1) with the background, draws the shadow, then the main string's cell covers all but a 1-pixel strip right and below | one background cell | GDI's order |
+| Polygon array size (slot 9, 0x10002b7b) | count*6+12 (a 16-byte object plus 3 indices per polygon) | count*6+8 | as DX7 |
+| Model LOD with a NaN distance | the compare treats NaN as above 1, so LOD 0 | NaN not clamped | as DX7 |
+| Surface transparency colour (ctor 0x1000ed72) | starts white | zero (black) | white |
+| Creation colour key (CreateSurface 0x1000d82c) | desc.colorkey sets DDSD_CKSRCBLT with a zeroed key: black is keyed out until SetTransparencyColor | no key until set | as DX7 |
+| Mip levels (slots 12, 19, 21, 24, 25) | each level reports the caller's description: type 6, the chain's mip count, width and height shifted right with no floor | type 7, real size | DX7's description reported; the real size is kept internally |
+| Back-buffer fill (Clear 0x1000ef11/0x1000ee83) | colour packed with GEPackColor in the surface's format | rounded to 32-bit ARGB | packed in the format, then expanded |
+| TransformToCamera planes | the engine's UMTan, UMArcTan and UMCos, then GEVector::Normalize | libm | the engine's functions |
+| Terrain with no visible rows (0x10004f04) | a black, untextured ground plane: 4 triangles, ±1000 to the sides | nothing drawn | as DX7 |
+| Slot 13 with no polygons | world, CLIPPING and SetTexture still set before the early-out | returned first | as DX7 |
+| Wait for VSync | Flip reads rec+0x33e every frame | interval fixed at device creation | the device is reset to the new present interval when the setting changes (one reset after activation when it is off) |
+| Movie Stop (0x10002962) | waits for PlayBink's last event (after BinkClose) | returned at once | waits for our thread |
+
+Checked and left: the x87 precision is 0x027f (53-bit, round to nearest) under both renderers. The
+Set3DMode dirty-flag differences (slots 19, 22, 23) can't be seen, because the world render order (EE-AOC
+0x5131a4) always calls SetViewport between overlays and models. Keyed textures bound with keying off and
+alpha test or blending on (DX7 would show the keyed texels, ours bakes them to alpha 0): this never happened
+in the menus or a match.
+
 ## Checked and matching
 - Slot 13 Draw(polys): world matrix set to identity, CLIPPING TRUE, vertex conversion, scene_polys += n.
 - Slots 17, 20 (the first vertex's UV is rescaled) and 21 (the UV rescale is written back, GE_NOTEX).
@@ -68,11 +96,11 @@ The audit read every implemented ras slot that sets device state against its DX7
     CreateMovie with the rectangle 0,0-640,480 (GERect bottom 480, right 640), not looping. Each frame:
     RenderFrame, then ShowScene; Esc, Space or a mouse button stops it; then Clear of the rectangle and
     a mode change to 1024x768. dreXmod's SkipIntroMovie skips all of it.
-  - DX7 RenderFrame copies the frame into that rectangle (byte 0x5d set by the rectangle constructor), or onto the
-    whole screen for the full-screen form, through CopyTo (a DirectDraw stretch Blt). So on a 1920x1080
-    screen the intro sits in the top-left 640x480 (ours did too until the user asked for it scaled: see
-    Intentional deviations), unless dreXmod changes the rectangle
-    (checked with SkipIntroMovie=0: dreXmod leaves it; all three movies play in the 640x480 rectangle, rest of the screen black, re-work/shots/intro-1).
+  - DX7 RenderFrame stretches the frame over the whole back surface through CopyTo (a DirectDraw stretch Blt),
+    aspect not kept, for every movie. The rectangle constructor (0x1000235c) sets byte 0x5d ("use my
+    rectangle") and then calls Initialize (0x10002535), which clears it, so RenderFrame never takes the
+    rectangle branch. An earlier note here said the intro sat in the top-left 640x480 under DX7. That was
+    wrong: re-work/shots/intro-1 was taken with our renderer.
   - GetIsReady returns byte 0x5b (set after the first frame is copied), GetIsPlaying 0x58, GetJustStarted 0x5c;
     0x5a means finished (last frame, non-looping) and feeds ShouldStop. Ours matches.
   - Sound: Bink on the engine mixer's IDirectSound, as DX7. Checked with the test hook (D9R_TESTMOVIE, now
@@ -80,7 +108,7 @@ The audit read every implemented ras slot that sets device state against its DX7
     MadDocSoftware.bik play to the end, no exceptions.
 
 ## Intentional deviations
-- The intro's 640x480 rectangle (0,0-640,480, the whole screen in the mode the game was made for) is scaled to fit the screen, aspect kept, centred with black bars (1920x1080: 240,0-1680,1080). DX7 draws it at its own size in the top-left. Asked for by the user; other movie rectangles and the full-screen form are as DX7.
+- The intro (rectangle 0,0-640,480, the only movie the engine plays) is scaled to fit the screen with its aspect kept, centred with black bars (1920x1080: 240,0-1680,1080). DX7 stretches it over the whole screen. Asked for by the user when we believed DX7 drew it at 640x480 in the top-left (see Movies above). Every other movie is stretched as DX7 does.
 - The screen name (the game's Video Card list) gets the d3d9.dll implementation appended, e.g. "NVIDIA GeForce RTX 3070 (DXVK)". It is read from that module: "WineD3D" for a Wine builtin, else its version resource ProductName ("DXVK"), nothing for Microsoft's. Asked for by the user. DX7 shows the DirectDraw device description only.
 - ZENABLE is only set when a z-buffer exists.
 - Apart from the two DX7 early-outs above, the setters always mirror state to the device, with no cache early-outs.

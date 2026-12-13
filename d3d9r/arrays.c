@@ -33,11 +33,9 @@ void *pa_new(unsigned long n)
     return p;
 }
 
-static inline uint32_t c8(float f)
-{
-    long v = lroundf(f * 255.0f);
-    return v < 0 ? 0 : v > 255 ? 255 : (uint32_t)v;
-}
+#define c8 d7_c255   /* DX7 0x1000eb90, 0x1000ec2c, 0x1000ecba */
+/* DX7 GetColor/GetOpacity (0x1000ea65, 0x1000eb0c): the byte times the float 1/255 (0x3b808081), rounded once */
+static inline float c8f(uint32_t b) { return (float)((double)b * (double)0.003921568859368563f); }
 
 /* accessors shared by both kinds: position, normal and uv are at the same offsets */
 static inline float *vp(VArray *a, unsigned long i)
@@ -62,12 +60,12 @@ static void TC vx_copy(void *self, const VArray *o)
 static void TC vx_getcolor(void *self, GEColor *c, unsigned long i)
 {
     DWORD col = VA->color ? ((Vtx *)VA->data)[i].color : 0xffffffff;
-    c->r = ((col >> 16) & 255) / 255.0f; c->g = ((col >> 8) & 255) / 255.0f; c->b = (col & 255) / 255.0f;
+    c->r = c8f((col >> 16) & 255); c->g = c8f((col >> 8) & 255); c->b = c8f(col & 255);
 }
 static void TC vx_getnormal(void *self, GE3DPoint *n, unsigned long i) { float *p = vp(VA, i); *n = (GE3DPoint){p[3], p[4], p[5]}; }
 static float TC vx_getopacity(void *self, unsigned long i)
 {
-    return VA->color ? (((Vtx *)VA->data)[i].color >> 24) / 255.0f : 1.0f;
+    return VA->color ? c8f(((Vtx *)VA->data)[i].color >> 24) : 1.0f;
 }
 static void TC vx_getpoint(void *self, GE3DPoint *o, unsigned long i) { float *p = vp(VA, i); *o = (GE3DPoint){p[0], p[1], p[2]}; }
 static unsigned long TC vx_getsize(void *self) { return VA->count; }
@@ -77,7 +75,7 @@ static void TC vx_setcolor(void *self, const GEColor *c, unsigned long i)
 {
     if (!VA->color) return;
     DWORD *col = &((Vtx *)VA->data)[i].color;
-    *col = (*col & 0xff000000) | c8(c->r) << 16 | c8(c->g) << 8 | c8(c->b);
+    *col = c8(c->r) << 16 | c8(c->g) << 8 | (*col & 0xff000000) | c8(c->b);
 }
 static void TC vx_setnormal(void *self, const GE3DPoint *n, unsigned long i) { float *p = vp(VA, i); p[3] = n->x; p[4] = n->y; p[5] = n->z; }
 static void TC vx_setopacity(void *self, float a, unsigned long i)
@@ -127,4 +125,4 @@ void TC SLOT(pa, 6)(void *self, unsigned long i, unsigned long v) { PA->idx[i * 
 void TC SLOT(pa, 7)(void *self, unsigned long i, unsigned long v) { PA->idx[i * 3 + 2] = (uint16_t)v; }
 void TC SLOT(pa, 8)(void *self, unsigned long i, unsigned long a, unsigned long b, unsigned long c)
 { PA->idx[i * 3] = (uint16_t)a; PA->idx[i * 3 + 1] = (uint16_t)b; PA->idx[i * 3 + 2] = (uint16_t)c; }
-unsigned long TC SLOT(pa, 9)(void *self) { return PA->count * 6 + 8; }
+unsigned long TC SLOT(pa, 9)(void *self) { return PA->count * 6 + 12; }   /* DX7 0x10002b7b: 16-byte object + count*3 indices */

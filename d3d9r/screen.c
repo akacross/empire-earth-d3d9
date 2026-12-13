@@ -120,6 +120,7 @@ static const int FMT_BPP[12] = {32, 32, 16, 16, 16, 16, 16, 16, 4, 32, 24, 16};
 long TC SLOT(scr, 1)(void *self, GESurfDesc *d, Surf **out)               /* CreateSurface */
 {
     *out = NULL;
+    GESurfDesc orig = *d;                         /* DX7 0x1000d82c copies the caller's description first (local_c0) */
     if (d->fmt == 12 || d->fmt == 13) { d->fmt = d->fmt == 12 ? 10 : 9; }
     if (d->fmt < 12) d->depth = FMT_BPP[d->fmt];
     if (d->fmt == 4 || d->fmt == 6) {
@@ -142,6 +143,8 @@ long TC SLOT(scr, 1)(void *self, GESurfDesc *d, Surf **out)               /* Cre
             ld.type = 7; ld.width = w; ld.height = h; ld.mips = 0;
             Surf *l = surf_new(SC, &ld, SK_MEM);
             if (!l) break;
+            orig.width >>= 1; orig.height >>= 1;      /* DX7: each level gets the copy with width and height shifted */
+            l->rdesc = orig;
             l->parent = s; l->level = i;
             prev->attached = l;
             prev->att_first = &prev->attached; prev->att_last = prev->att_end = prev->att_first + 1;
@@ -149,7 +152,7 @@ long TC SLOT(scr, 1)(void *self, GESurfDesc *d, Surf **out)               /* Cre
         }
     }
     static unsigned logged;
-    if (logged++ < 40) d9log("CreateSurface type %u fmt %u %ux%u mips %u ck %u -> %p", d->type, d->fmt, d->width, d->height, d->mips, d->colorkey, (void *)s);
+    if (logged++ < 40) d9log("CreateSurface type %u fmt %u %ux%u mips %u ck %u depth %u (asked %u) -> %p", d->type, d->fmt, d->width, d->height, d->mips, d->colorkey, d->depth, orig.depth, (void *)s);
     *out = s;
     return GE_OK;
 }

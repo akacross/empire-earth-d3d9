@@ -167,6 +167,9 @@ static int bind_engine(void)
     B(Tex_Dereference, "?Dereference@GETexture@@QAEXXZ");
     B(Tex_Promote, "?Promote@GETexture@@QAEJXZ");
     B(PackColor, "?GEPackColor@@YAKKABVGEColor@@M@Z");
+    B(UMTan, "?UMTan@@YAMM@Z");
+    B(UMArcTan, "?UMArcTan@@YAMM@Z");
+    B(UMCos, "?UMCos@@YAMM@Z");
     B(PackColor4, "?GEPackColor@@YAKKKKKK@Z");
     B(UnpackRed, "?GEUnpackRed@@YAEKK@Z");
     B(UnpackGreen, "?GEUnpackGreen@@YAEKK@Z");
@@ -174,8 +177,10 @@ static int bind_engine(void)
     B(UnpackAlpha, "?GEUnpackAlpha@@YAEKK@Z");
     B(Xform_Apply, "?Apply@GETransformation@@QBEXABV1@AAV1@@Z");
     B(Color_Normalize, "?Normalize@GEColor@@QAEXXZ");
+    B(Vec_Normalize, "?Normalize@GEVector@@QAEXXZ");
     B(Plane_IsBelow, "?IsPointOnOrBelowPlane@GE3DPlane@@QBE_NABVGE3DPoint@@@Z");
     B(Xform_ApplyPt, "?Apply@GETransformation@@QBEXABVGE3DPoint@@AAV2@@Z");
+    B(Xform_ApplyVec, "?Apply@GETransformation@@QBEXABVGEVector@@AAV2@@Z");
     B(Mesh_VisibleRows, "?GetNumVisibleTileRows@GETerrainMesh@@QBEKXZ");
     B(Ras_IsPerspModelVisible, "?IsPerspectiveModelVisible@GERasterizer@@IAEXPAVGEModel@@MPAVGEViewport@@AAVGETransformation@@AA_N3@Z");
     B(Ras_IsOrthoModelVisible, "?IsOrthographicModelVisible@GERasterizer@@IAEXPAVGEModel@@PAVGEViewport@@AAVGETransformation@@AA_N3@Z");

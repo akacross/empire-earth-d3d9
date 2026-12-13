@@ -76,6 +76,8 @@ typedef struct Surf {
     struct Surf *parent;         /* top of the chain for mip levels */
     int level;
     uint32_t ckpacked; int has_ck;
+    GESurfDesc rdesc;            /* mip levels: the description DX7 reports (type 6, the chain's mip count, sizes halved
+                                    without a floor, so 0 is possible); desc keeps the real size */
     IDirect3DSurface9 *d3dsurf;  /* SK_BACK: the device back buffer */
     HDC backdc;
     FakeCom dds_obj;
@@ -130,6 +132,7 @@ typedef struct DevState {
     int vpx, vpy, vpw, vph;      /* viewport, as DX7 kept it */
     int mode2d, mode3d;          /* which transform set is loaded (DX7 per-screen +0x6c/+0x6d) */
     int in_scene;
+    int vsync_cur;               /* the swap chain's present interval: 1 = ONE, 0 = IMMEDIATE */
     int frame_open;
     DWORD last_present;          /* GetTickCount of the last ShowScene Present */              /* BeginScene since the last Present: the back buffer is no longer what is on screen */
     DWORD rs[256]; uint8_t rs_set[256];
@@ -193,6 +196,13 @@ static inline GEScreenRecord *rec(Ras *r, unsigned long id)
     return (GEScreenRecord *)r->base.screens.first[id];
 }
 static inline DevState *dst(Ras *r, unsigned long id) { return &r->st[id < MAX_SCREENS ? id : 0]; }
+/* DX7's colour byte: fmul by 255.0f, fstp to a float, fistp (round half to even, no clamp). Callers combine the
+   bytes with shifts and ORs as DX7 does (0x1000eb90, 0x1000665d), so out-of-range values spill like DX7's. */
+static inline uint32_t d7_c255(float f)
+{
+    volatile float p = (float)((double)f * 255.0);
+    return (uint32_t)(int32_t)__builtin_lrintf(p);
+}
 
 /* per-frame timing probes (main.c): logged once a second when frames are slow */
 enum { P_UPLOAD, P_CPUBLIT, P_GPUBLIT, P_LOCKBACK, P_DCBACK, P_TEXT, P_PRESENT, P_FILL, P_MODEL, P_CLEAR, P_ZCLEAR, P_NCAT };
@@ -266,6 +276,7 @@ typedef struct EngineFns {
     void  (TC *Tex_Dereference)(void *);
     long  (TC *Tex_Promote)(void *);
     unsigned long (*PackColor)(unsigned long fmt, const GEColor *c, float a);
+    float (*UMTan)(float), (*UMArcTan)(float), (*UMCos)(float);   /* the engine's own approximations, used by DX7 TransformToCamera */
     unsigned long (*PackColor4)(unsigned long fmt, unsigned long r, unsigned long g, unsigned long b, unsigned long a);
     unsigned char (*UnpackRed)(unsigned long fmt, unsigned long px);
     unsigned char (*UnpackGreen)(unsigned long fmt, unsigned long px);
@@ -277,8 +288,10 @@ typedef struct EngineFns {
     unsigned long (*TMGetTime)(void);
     HINSTANCE *GEScreen_sInstance;
     void  (TC *Color_Normalize)(void *color);
+    void  (TC *Vec_Normalize)(void *vec);           /* GEVector::Normalize, {x, y, z} floats */
     unsigned char (TC *Plane_IsBelow)(const void *plane, const void *pt);
     void  (TC *Xform_ApplyPt)(const void *self, const void *src, void *dst);
+    void  (TC *Xform_ApplyVec)(const void *self, const void *src, void *dst);   /* GEVector: rotation only */
     unsigned long (TC *Mesh_VisibleRows)(const void *mesh);
     /* models (model.c) */
     void  (TC *Ras_IsPerspModelVisible)(void *self, void *model, float scale, void *vp, void *xf,
