@@ -160,6 +160,13 @@ re-work/tools-local/gs.sh, left with Cancel): Audio and Interface are pixel-iden
 our own boxes (the left column and the antialiasing box that DX7 keeps hidden, settings-ui.md). The world
 keeps animating behind "GAME PAUSED" (DX7 against itself differs by 154000 pixels), so it isn't compared.
 
+Startup reset (2026-12-14): the first frames turn vsync off by resetting the device, while the cursor thread
+copies the primary every 25 ms. That reset released the back buffer without the device lock. One run in 68
+died in Proton with "double free or corruption" on that log line. Reset now holds the same lock as those
+copies, ends an open scene first (a front-buffer read can leave one), and leaves the back-buffer pointer
+empty when Reset or GetBackBuffer fails, so the cursor copy skips. Six startups in a row passed that reset
+and kept drawing. The crash was rare, so that does not prove it cannot happen.
+
 In-game noise floor (2026-12-13): a second DX7 run of the A/B save against the first differs on about 210000
 pixels per shot (190000 by more than 1 level, 150000 by more than 5): water, trees, units. Ours against DX7 has
 the same counts above 1 level, plus about 180000 pixels off by exactly 1 that are stable under DX7. Those are

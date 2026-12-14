@@ -493,21 +493,43 @@ long ras_restore_screen(Ras *r, Screen *sc)
     }
     return GE_OK;
 }
+static int do_reset_locked(Ras *r, unsigned long id);
+/* The whole reset runs under the lock: the game's cursor thread (ras_front_begin) draws into the back buffer
+   and presents from its own thread, and a Reset that outlasts its 50 ms grace after a Present would otherwise
+   let it use the released back-buffer surface or present while the swap chain is rebuilt. One start-up run
+   died with a native "double free or corruption" right at the vsync reset (2026-12-13, 1 run in 68). */
 static int do_reset(Ras *r, unsigned long id)
 {
+    EnterCriticalSection(&r->cs);
+    int ok = do_reset_locked(r, id);
+    LeaveCriticalSection(&r->cs);
+    return ok;
+}
+static int do_reset_locked(Ras *r, unsigned long id)
+{
     DevState *s = dst(r, id);
-    HRESULT hr;
+    if (!s->dev || !s->back) return 0;
+    /* Reset fails while a scene is open, and the back buffer is released just below. The cursor thread can
+       leave one open when it only reads the front buffer (it presents, and ends the scene, only on a draw). */
+    if (s->in_scene) { IDirect3DDevice9_EndScene(s->dev); s->in_scene = 0; }
     ms_drop(s);
     gamma_device_gone(); water_device_gone(); textblend_device_gone(); text_cache_flush();   /* their DEFAULT-pool textures must go before Reset */
     if (s->back->d3dsurf) { IDirect3DSurface9_Release(s->back->d3dsurf); s->back->d3dsurf = NULL; }
     if (s->txt_tex) { IDirect3DTexture9_Release(s->txt_tex); s->txt_tex = NULL; s->txt_w = s->txt_h = 0; }
     surf_drop_rts();
+    int prev_vsync = s->vsync_cur;             /* fill_pp records the interval before Reset has applied it */
     D3DPRESENT_PARAMETERS pp;
     fill_pp(&pp, s, s->zbuf != NULL, rec(r, id)->wait_vsync);
-    hr = IDirect3DDevice9_Reset(s->dev, &pp);
-    IDirect3DDevice9_GetBackBuffer(s->dev, 0, 0, D3DBACKBUFFER_TYPE_MONO, &s->back->d3dsurf);
-    d9log("device reset -> %08lx", hr);
-    if (FAILED(hr)) return 0;
+    HRESULT hr = IDirect3DDevice9_Reset(s->dev, &pp);
+    IDirect3DSurface9 *bb = NULL;
+    HRESULT ghr = FAILED(hr) ? hr : IDirect3DDevice9_GetBackBuffer(s->dev, 0, 0, D3DBACKBUFFER_TYPE_MONO, &bb);
+    d9log("device reset -> %08lx (back buffer %08lx)", hr, ghr);
+    if (FAILED(hr) || FAILED(ghr) || !bb) {
+        if (bb) IDirect3DSurface9_Release(bb);
+        s->vsync_cur = prev_vsync;             /* the swap chain still has the old interval: try again next frame */
+        return 0;
+    }
+    s->back->d3dsurf = bb;
     IDirect3DDevice9_SetRenderTarget(s->dev, 0, s->back->d3dsurf);
     replay_states(s);
     return 1;
@@ -765,6 +787,12 @@ DevState *ras_front_begin(Surf *front)
         if (!s->dev || !s->back || !s->front || (s->front != front && s->front->screen != front->screen)) continue;
         static unsigned done, open, running;
         EnterCriticalSection(&g_ras.cs);
+        if (!s->back->d3dsurf) {                   /* reset released it, or the new one could not be fetched */
+            static int n;
+            if (!n++) d9log("front: back buffer surface is gone; cursor copy skipped");
+            LeaveCriticalSection(&g_ras.cs);
+            return NULL;
+        }
         int why = s->frame_open || s->back->textlocked ? 1 : GetTickCount() - s->last_present < 50 ? 2 : 0;
         unsigned *c = why == 1 ? &open : why == 2 ? &running : &done;
         if (++*c == 1 || *c % 500 == 0)
