@@ -167,6 +167,12 @@ copies, ends an open scene first (a front-buffer read can leave one), and leaves
 empty when Reset or GetBackBuffer fails, so the cursor copy skips. Six startups in a row passed that reset
 and kept drawing. The crash was rare, so that does not prove it cannot happen.
 
+Loading screen (2026-12-14; the A/B save `AutoSave 2026.12.10 - 22h.35m.20s`; re-work/shots/2026-12-14/ls-d9
+vs ls-dx7): two frames taken while the bar was on screen, 400 ms and 900 ms after the load click, are
+pixel-identical to DX7, including the map, the progress bar and the cursor. The frame after that is already
+the match under DX7 and still the loading screen under D3D9: the same save finishes loading sooner under DX7.
+Within one D3D9 load the frames differ only in the bar (rows 994-1055).
+
 In-game noise floor (2026-12-13): a second DX7 run of the A/B save against the first differs on about 210000
 pixels per shot (190000 by more than 1 level, 150000 by more than 5): water, trees, units. Ours against DX7 has
 the same counts above 1 level, plus about 180000 pixels off by exactly 1 that are stable under DX7. Those are
