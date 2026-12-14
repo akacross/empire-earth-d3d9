@@ -353,9 +353,7 @@ static void apply_viewport(DevState *s, int x, int y, int w, int h, float zn, fl
         if (v.Y + v.Height > th) v.Height = th - v.Y;
     } else v = (D3DVIEWPORT9){ (DWORD)x, (DWORD)y, (DWORD)w, (DWORD)h, 0, 0 };
     v.MinZ = zn; v.MaxZ = zf;
-    HRESULT vhr = IDirect3DDevice9_SetViewport(s->dev, &v);
-    { extern int g_w3trace; if (g_w3trace == 2) { D3DVIEWPORT9 g; IDirect3DDevice9_GetViewport(s->dev, &g);
-        d9log("trace: viewport z %.2f..%.2f hr %08lx, device has %.4f..%.4f", zn, zf, vhr, g.MinZ, g.MaxZ); } }
+    IDirect3DDevice9_SetViewport(s->dev, &v);
 }
 /* The engine sets the viewport when it changes, not when we swap in a larger draw target. A 1920x1080
    viewport left on a 3840x2160 target draws only the top-left quarter (the rest stays uninitialized). */
@@ -369,6 +367,20 @@ void rs_viewport_to_target(DevState *s)
     float zn = 0, zf = 1;
     if (SUCCEEDED(IDirect3DDevice9_GetViewport(s->dev, &cur))) { zn = cur.MinZ; zf = cur.MaxZ; }
     apply_viewport(s, s->vpx, s->vpy, s->vpw, s->vph, zn, zf);
+}
+/* A viewport the size of the back buffer, on the larger draw target, covers only the top-left of it.
+   The rest keeps whatever was there (the menu, the settings screen). Treat that viewport as logical
+   pixels and scale it. A viewport already in target pixels is wider than the back buffer, so it is left. */
+void rs_viewport_before_draw(DevState *s)
+{
+    if (!s->dev || !s->ms_rt || !s->bbw || !s->bbh) return;
+    unsigned tw, th;
+    rs_size(s, &tw, &th);
+    if (tw == s->bbw && th == s->bbh) return;
+    D3DVIEWPORT9 cur;
+    if (FAILED(IDirect3DDevice9_GetViewport(s->dev, &cur))) return;
+    if (cur.Width != s->bbw || cur.Height != s->bbh) return;
+    apply_viewport(s, (int)cur.X, (int)cur.Y, (int)cur.Width, (int)cur.Height, cur.MinZ, cur.MaxZ);
 }
 void TC SLOT(ras, 62)(void *self, const uint8_t *vp, unsigned long id)   /* SetViewport */
 {
@@ -541,7 +553,7 @@ static int do_reset_locked(Ras *r, unsigned long id)
        leave one open when it only reads the front buffer (it presents, and ends the scene, only on a draw). */
     if (s->in_scene) { IDirect3DDevice9_EndScene(s->dev); s->in_scene = 0; }
     ms_drop(s);
-    gamma_device_gone(); water_device_gone(); textblend_device_gone(); text_cache_flush();   /* their DEFAULT-pool textures must go before Reset */
+    textblend_device_gone(); text_cache_flush();   /* the text blender's DEFAULT-pool textures must go before Reset */
     if (s->back->d3dsurf) { IDirect3DSurface9_Release(s->back->d3dsurf); s->back->d3dsurf = NULL; }
     if (s->txt_tex) { IDirect3DTexture9_Release(s->txt_tex); s->txt_tex = NULL; s->txt_w = s->txt_h = 0; }
     surf_drop_rts();
@@ -699,12 +711,7 @@ void ctl_hook(DevState *s)
         }
         else if (!strcmp(cmd, "key")) { input_key(a, 1); snprintf(follow, sizeof follow, "__kup %d\n", a); resume = now + 150; }
         else if (!strcmp(cmd, "__kup")) { input_key(a, 0); resume = now + 150; }
-        else if (!strcmp(cmd, "msaa")) { g_msaa_want = (int)a; continue; }   /* test: switch MSAA without the menu */
-        else if (!strncmp(cmd, "w3", 2) && cmd[2] == '_') { water3_ctl(cmd + 3, (int)a); continue; }
-        else if (!strcmp(cmd, "water")) { g_opt_water = (int)a; d9log("ctl: water %d", g_opt_water); continue; }   /* test: water mode, not saved */
-        else if (!strcmp(cmd, "scale")) { g_opt_scale = (int)a; d9log("ctl: scale %d", g_opt_scale); continue; }   /* test: render scale percent, not saved */
         else if (!strcmp(cmd, "textblend")) { extern int g_textblend; g_textblend = (int)a; d9log("ctl: textblend %d", g_textblend); continue; }   /* test: GDI text blend on/off */
-        else if (!strcmp(cmd, "ui")) { extern int uiopts_apply(void); uiopts_apply(); continue; }
         else if (!strcmp(cmd, "char")) { PostMessageA(s->hwnd, WM_CHAR, (WPARAM)a, 1); resume = now + 60; }   /* text fields */
         else if (!strcmp(cmd, "wait")) resume = now + (DWORD)a;
         else if (!strcmp(cmd, "fpu")) {               /* the game thread's x87 control word (precision bits 8-9: 0 = 24-bit, 2 = 53, 3 = 64) */
@@ -769,21 +776,14 @@ long TC SLOT(ras, 66)(void *self, unsigned long id)                      /* Show
         }
     }
     if (!s->dev) return GE_LOST;
-    if (s->in_scene) wrec_flush(s);
     if (s->in_scene) { IDirect3DDevice9_EndScene(s->dev); s->in_scene = 0; }
-    wrec_frame();
     shot_hook(s);
     ctl_hook(s);
     LONGLONG t0 = prof_now();
-    { extern void uiopts_frame(void); uiopts_frame(); }
     EnterCriticalSection(&R->cs);
     ms_read(s);
-    opt_cap_wait();
-    gamma_pre_present(s);
     HRESULT hr = IDirect3DDevice9_Present(s->dev, NULL, NULL, NULL, NULL);
-    gamma_post_present(s);
     ms_frame(s);
-    opt_frame(s);
     s->frame_open = 0;
     s->last_present = GetTickCount();
     LeaveCriticalSection(&R->cs);
@@ -1112,7 +1112,6 @@ static void draw_tris(DevState *s, const uint16_t *idx, UINT nidx, const Vtx *v,
         if (SUCCEEDED(IDirect3DDevice9_BeginScene(s->dev))) s->in_scene = 1;
     }
     IDirect3DDevice9_SetFVF(s->dev, VTX_FVF);
-    if (wdefer(s, D3DPT_TRIANGLELIST, v, nv, idx, nidx / 3)) return;   /* Source water: an on-top overlay, after the water */
     ck_probe(s, "polygons");
     ms_gpu(s);
     IDirect3DDevice9_DrawIndexedPrimitiveUP(s->dev, D3DPT_TRIANGLELIST, 0, nv, nidx / 3, idx, D3DFMT_INDEX16, v, sizeof(Vtx));
@@ -1214,10 +1213,7 @@ long TC SLOT(ras, 13)(void *self, PArray *pa, unsigned long np, VArray *va, unsi
         }
         v = tmp;
     }
-    { extern int g_w3trace; if (g_w3trace == 2) { DWORD ab = 0; IDirect3DDevice9_GetRenderState(s->dev, D3DRS_ALPHABLENDENABLE, &ab);
-        d9log("trace: polyarray %lu polys %lu verts tex %p blend %lu v0 %.1f %.1f %.1f col %08lx", np, nv, tex, ab, v[0].x, v[0].y, v[0].z, (unsigned long)v[0].color); } }
-    if (g_opt_water >= 3 && nv <= 0xffff) wrec_draw(s, 1, v, nv, pa->idx, np);   /* battle smoke and the like: reflect it */
-    if (!g_w3hide) draw_tris(s, pa->idx, np * 3, v, nv);
+    draw_tris(s, pa->idx, np * 3, v, nv);
     free(tmp);
     rec(R, id)->scene_polys += np;
     LeaveCriticalSection(&R->cs);
@@ -1281,10 +1277,8 @@ long TC SLOT(ras, 20)(void *self, uint8_t *lines, unsigned long n, unsigned long
     }
     if (!s->in_scene && SUCCEEDED(IDirect3DDevice9_BeginScene(s->dev))) s->in_scene = 1;
     IDirect3DDevice9_SetFVF(s->dev, VTX_FVF);
-    if (!wdefer(s, D3DPT_LINELIST, v, n * 2, NULL, n)) {
-        ms_gpu(s);
-        IDirect3DDevice9_DrawPrimitiveUP(s->dev, D3DPT_LINELIST, n, v, sizeof(Vtx));
-    }
+    ms_gpu(s);
+    IDirect3DDevice9_DrawPrimitiveUP(s->dev, D3DPT_LINELIST, n, v, sizeof(Vtx));
     if (v != stackbuf) free(v);
     LeaveCriticalSection(&R->cs);
     return GE_OK;

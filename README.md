@@ -11,13 +11,20 @@ remaining differences, and what has been checked against DX7, are listed in
 
 ## Status
 
-This is a test build. It has been played through menus, the intro movies, loading screens and full matches
-with this setup:
+This tree is the clean DirectX 7 to Direct3D 9 plug-in for the original game, kept so it can be archived.
+Drawing follows the DX7 renderer. These add-ons are not in this build: multisample antialiasing, render
+scale, shader water, gamma, anisotropic filtering, borderless mode, a frame cap, and the extra boxes that
+were injected into Video Settings. They were removed because they were not reliable.
+
+What remains besides the renderer is SDL mouse and keyboard, and the SDL sound mixer, so the original game
+can run without DirectInput and Miles.
+
+It has been played through menus, the intro movies, loading screens and full matches with this setup:
 - Steam's Empire Earth Gold Edition (the Art of Conquest folder) with NeoEE (dreXmod);
 - Linux, Proton Experimental, with DXVK as the d3d9 implementation;
 - NVIDIA GeForce RTX 3070 at 1920x1080.
 
-It hasn't been tested on Windows, on other GPUs, or without dreXmod yet. Reports are welcome.
+It hasn't been tested on Windows, on other GPUs, or without dreXmod yet.
 
 One difference from DX7 is deliberate: the Video Card list names the d3d9 implementation in use, for
 example "NVIDIA GeForce RTX 3070 (DXVK)".
@@ -55,35 +62,9 @@ in `sound/external/`.
 
 ## Video options
 
-The game's Video Settings screen has a "Fullscreen Antialiasing" checkbox that the shipped UI data keeps
-hidden. The renderer shows it, next to Vertical Sync, by changing the loaded controls table in memory: no game
-file changes. Ticking it turns on 4x multisample antialiasing at once. The choice is saved in
-`d3d9-renderer/settings.ini`, not the registry:
-
-```ini
-[video]
-antialiasing=1
-antialiasing_samples=4   ; 2 to 16, as far as the card supports
-```
-
-Six more options are in the same screen, in the middle of the Model Detail / Effect Detail box:
-**Borderless Window**, **Frame Cap**, **Anisotropic Filter**, **Water**, **Gamma** and **Render Scale**. A multi-value option moves to its next
-value with each click, and its label shows the value. Each applies at once and is saved in the same file. All are
-off by default, which renders exactly as before.
-
-```ini
-borderless=0     ; 1: a windowed game becomes a borderless window covering the monitor
-frame_cap=0      ; 0 off, or a frame rate limit (60, 75, 120, 144, 240 in the menu; any 20..1000 here)
-anisotropy=0     ; 0 off, 2, 4, 8 or 16
-water=0          ; 0 classic, 1 shader water (waves, sun glints, Fresnel), 2 also screen-space reflections
-                 ; 3 Source-style: mirrored replay reflections of ships/buildings, refraction, depth tint, foam
-                 ; water_reflect_res=2 water_wave/specular/reflect/refract/depth/foam/tile=100 (% of default)
-gamma=100        ; 100 = 1.0; 80..140 in the menu (a shader pass; needs d3dcompiler_47.dll, part of Windows 10+ and Proton)
-render_scale=100 ; 100 = the game's resolution; 50, 75, 125, 150, 200 in the menu (25..200 here)
-```
-
-The antialiasing box is off by default, which renders exactly as before. Cancel doesn't undo it: the box applies as soon as
-it's clicked. Details in [analysis/settings-ui.md](analysis/settings-ui.md).
+None. The renderer does not add controls to Video Settings and does not read `d3d9-renderer/settings.ini`.
+The picture is the DX7 picture on a Direct3D 9 device. How those controls used to be injected is written down
+in [analysis/settings-ui.md](analysis/settings-ui.md).
 
 ## Build
 

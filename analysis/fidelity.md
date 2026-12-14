@@ -1,5 +1,11 @@
 # D3D9 renderer vs. DX7HRTnLDisplay.dll: fidelity audit
 
+The optional picture features (multisampling, render scale, shader water, gamma, anisotropy, borderless,
+frame cap, and the injected Video Settings boxes) were removed. What this audit checks is the DX7 path,
+which is what the plug-in draws.
+
+
+
 The decompiles used are in re-work/gh/out/0x<VA>.c (Ghidra, DX7HRTnLDisplay.dll image base 0x10000000).
 The audit read every implemented ras slot that sets device state against its DX7 code.
 

@@ -146,9 +146,7 @@ typedef struct DevState {
     void *d7tex;                 /* texture bound through the IDirect3DDevice7 stand-in, until the engine binds one */
     DWORD vp2d[2];               /* viewport size the loaded 2D projection was built for */
     void *d7tex_com[2];          /* surfaces bound through IDirect3DDevice7::SetTexture, for GetTexture */
-    /* Off-screen colour target (msaa.c). MSAA, a render scale other than 100%, or both. The back buffer
-       stays the game's size: it is resolved from ms_rt when read or presented. ms_resolve is the
-       non-multisampled copy used when a multisampled target also has to change size. */
+    /* Unused. Drawing goes to the back buffer. Left so older call sites that test ms_rt stay no-ops. */
     IDirect3DSurface9 *ms_rt, *ms_z, *ms_resolve, *auto_z;
     int ms_n, ms_dirty, back_dirty;
 } DevState;
@@ -316,30 +314,8 @@ typedef struct EngineFns {
 } EngineFns;
 extern EngineFns E;
 
-/* msaa.c */
-extern int g_msaa_want;
-extern int g_opt_af, g_opt_cap, g_opt_gamma, g_opt_borderless, g_opt_scale;
-int opt_minfilter(DevState *s, DWORD stage, DWORD d7v, DWORD *min9);
-void opt_cap_wait(void);
-void opt_frame(DevState *s);
+/* opts.c */
 void opt_device_reset(void);
-void gamma_pre_present(DevState *s);
-void gamma_post_present(DevState *s);
-void gamma_device_gone(void);
-extern int g_opt_water;
-int water_draw(void *self, DevState *s, GEScreenRecord *rc, uint8_t *m, uint8_t *mats, uint32_t nmats, unsigned long id);
-void water_device_gone(void);
-int water3_draw(void *self, DevState *s, GEScreenRecord *rc, uint8_t *m, uint8_t *mats, uint32_t nmats, unsigned long id);
-void water3_gone(void);
-void water3_ctl(const char *key, int v);
-void wrec_main(GEScreenRecord *rc);
-void wrec_draw(DevState *s, int world, const Vtx *v, UINT nv, const uint16_t *ix, UINT nprim);
-void wrec_frame(void);
-void wrec_flush(DevState *s);
-int wdefer(DevState *s, D3DPRIMITIVETYPE pt, const Vtx *v, UINT nv, const uint16_t *ix, UINT nprim);
-extern int g_wrec_terrain;
-extern int g_wsky;                  /* inside DrawSky (model.c) */
-extern int g_w3hide;                /* test: record models without drawing them */
 void ms_gpu_(DevState *s);
 void ms_read_(DevState *s);
 static inline void ms_gpu(DevState *s) { if (s->ms_rt) ms_gpu_(s); }            /* before drawing */
@@ -350,6 +326,7 @@ void ms_frame(DevState *s);
 void rs_size(const DevState *s, unsigned *w, unsigned *h);   /* the target draws go to, in pixels */
 void rs_rect(const DevState *s, RECT *r);                    /* back-buffer pixels -> that target */
 void rs_viewport_to_target(DevState *s);                     /* ras.c: logical viewport onto that target */
+void rs_viewport_before_draw(DevState *s);                   /* scale a viewport still in back-buffer pixels */
 IDirect3DSurface9 *rs_sample(DevState *s);                   /* non-multisampled view of the draw target */
 void ms_drop(DevState *s);
 

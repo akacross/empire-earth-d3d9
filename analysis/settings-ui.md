@@ -1,5 +1,10 @@
 # Renderer options in the Video Settings screen
 
+The renderer no longer injects these controls or reads `settings.ini`. This note is how that screen was
+built, kept with the archive. The plug-in draws the DX7 picture and leaves Video Settings alone.
+
+
+
 ## How the game builds its screens
 
 The interface is data. `Data/data.ssa` (a "rass" archive) holds `db\dbuicontrols.dat`, `dbuiforms.dat`,
