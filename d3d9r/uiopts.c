@@ -243,6 +243,7 @@ typedef void (TC *WStr_t)(void *, const char *);
 typedef void (TC *WStrDtor_t)(void *);
 static struct { GetFormByID_t form; IsFormVisible_t vis; GetControlById_t ctl; GetIsChecked_t get; SetChecked_t set; SetText_t text; WStr_t ws; WStrDtor_t wsd; int ok; } U;
 
+static void hook_button_up(HMODULE m);
 static int bind_ui(void)
 {
     if (U.ok) return U.ok > 0;
@@ -259,6 +260,7 @@ static int bind_ui(void)
     char exe[MAX_PATH]; GetModuleFileNameA(NULL, exe, sizeof exe);
     const char *b = strrchr(exe, '\\'); b = b ? b + 1 : exe;
     U.ok = U.form && U.vis && U.ctl && U.get && U.set && !_stricmp(b, "EE-AOC.exe") ? 1 : -1;
+    if (U.ok > 0) hook_button_up(m);
     if (U.ok < 0) d9log("ui: settings checkbox not wired (%s)", b);
     return U.ok > 0;
 }
@@ -336,6 +338,69 @@ static void opt_poll(void *form, Opt *o)
     d9log("ui: %s = %d, saved", o->key, *o->var);
 }
 
+/* GS Cancel Button is control 164, GS Restore Defaults Button is 229 (dbuicontrols.dat, form 5).
+   The boxes apply on click, so Cancel restores the values from when the form opened and Reset Defaults
+   puts back each option's off value. OK (163) keeps what was clicked. */
+#define GS_CANCEL 164
+#define GS_RESET  229
+static int snap_aa, snap_opt[8], snap_ok;
+static void opt_refresh(void *form)
+{
+    void *box = form_ctl(form, 3287);
+    if (box) U.set(box, (unsigned char)g_aa_on);
+    for (int i = 0; i < NOPTS; i++) opt_show(form, &OPTS[i], 0);
+}
+static void opt_save_all(void)
+{
+    ini_save();
+    for (int i = 0; i < NOPTS; i++) ini_save_opt(&OPTS[i]);
+}
+static void *g_opt_form, *g_cancel_btn, *g_reset_btn;
+static void (TC *g_btn_up_orig)(void *);
+static void do_cancel(void *form)
+{
+    if (!snap_ok) return;
+    g_aa_on = snap_aa; g_msaa_want = snap_aa ? g_aa_samples : 0;
+    for (int i = 0; i < NOPTS && i < 8; i++) *OPTS[i].var = snap_opt[i];
+    opt_save_all();
+    if (form) opt_refresh(form);
+    d9log("ui: Cancel, options restored");
+}
+static void do_reset(void *form)
+{
+    g_aa_on = 0; g_msaa_want = 0;
+    for (int i = 0; i < NOPTS; i++) *OPTS[i].var = OPTS[i].vals[0];
+    opt_save_all();
+    if (form) opt_refresh(form);
+    d9log("ui: Reset Defaults");
+}
+/* Cancel closes the form in the same input turn as the click, before the next poll. ButtonUp still runs
+   first, on the shared UIButton vtable, so the restore happens before the game's own handler. */
+static void TC on_button_up(void *self)
+{
+    if (self && self == g_cancel_btn) do_cancel(g_opt_form);
+    else if (self && self == g_reset_btn) do_reset(g_opt_form);
+    if (g_btn_up_orig) g_btn_up_orig(self);
+}
+static void hook_button_up(HMODULE m)
+{
+    if (g_btn_up_orig) return;
+    void **vt = (void **)GetProcAddress(m, "??_7UIButton@@6B@");
+    void *up = GetProcAddress(m, "?ButtonUp@UIButton@@MAEXXZ");
+    if (!vt || !up) return;
+    for (int i = 0; i < 48; i++) {
+        if (vt[i] != up) continue;
+        DWORD old;
+        if (!VirtualProtect(&vt[i], sizeof vt[i], PAGE_READWRITE, &old)) return;
+        g_btn_up_orig = (void (TC *)(void *))vt[i];
+        vt[i] = (void *)on_button_up;
+        VirtualProtect(&vt[i], sizeof vt[i], old, &old);
+        d9log("ui: UIButton::ButtonUp hooked (slot %d)", i);
+        return;
+    }
+    d9log("ui: UIButton::ButtonUp was not in its vtable");
+}
+
 void uiopts_frame(void)
 {
     if (g_aa_on < 0) ini_load();
@@ -352,10 +417,13 @@ void uiopts_frame(void)
     int up = form && U.vis(mgr, form);
     if (form && !up) form_patch(form);
     void *box = up ? form_ctl(form, 3287) : NULL;
-    if (!box) { was_up = 0; return; }
+    if (!box) { was_up = 0; g_cancel_btn = g_reset_btn = g_opt_form = NULL; return; }
     if (!was_up) {
         U.set(box, (unsigned char)g_aa_on); was_up = 1; d9log("ui: settings open (form %p), antialiasing box set to %d", form, g_aa_on);
-        for (int i = 0; i < NOPTS; i++) opt_show(form, &OPTS[i], 1);
+        snap_aa = g_aa_on; snap_ok = 1;
+        for (int i = 0; i < NOPTS && i < 8; i++) { opt_show(form, &OPTS[i], 1); snap_opt[i] = *OPTS[i].var; }
+        g_opt_form = form; g_cancel_btn = form_ctl(form, GS_CANCEL); g_reset_btn = form_ctl(form, GS_RESET);
+        d9log("ui: cancel button %p, reset button %p", g_cancel_btn, g_reset_btn);
         return;
     }
     for (int i = 0; i < NOPTS; i++) opt_poll(form, &OPTS[i]);

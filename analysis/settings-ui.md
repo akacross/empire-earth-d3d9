@@ -36,7 +36,10 @@ box's state and the engine never calls `GERasterizer::SetAntiAliasing` (slot 42;
   visible: on opening, `UICheckBox::SetChecked` from the saved setting; after that, a change read with
   `GetIsChecked` switches MSAA and writes `d3d9-renderer/settings.ini`.
 
-Cancel can't be told from OK here, so the box applies when clicked.
+The boxes still apply when clicked. Cancel (control 164) closes the form in the same input turn, so the
+restore is done from a hook on `UIButton::ButtonUp` before the game's own handler: Cancel puts back the
+values from when the form opened, and Reset Defaults (control 229) turns every option off. OK leaves the
+clicked values.
 
 ## MSAA
 
@@ -115,7 +118,8 @@ bottom:
 A multi-value option is a cycle box: each click moves to the next value (frame cap Off/60/75/120/144/240,
 anisotropy Off/2x/4x/8x/16x, gamma Off/1.10/1.20/1.30/1.40/0.80/0.90). The label shows the value, and the box is
 ticked whenever the option isn't off. A click applies at once and is saved to settings.ini. As with the
-antialiasing box, Cancel doesn't undo it, and Reset Defaults doesn't touch it. `D9R_UIOPTS=0` leaves the boxes
+antialiasing box. Cancel restores every option, including that box, to the values from when the form
+opened, and Reset Defaults turns them off. `D9R_UIOPTS=0` leaves the boxes
 out.
 
 How it works (Low-Level Engine.dll):
