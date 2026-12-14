@@ -350,8 +350,15 @@ Screenshots: `re-work/shots/w4d/source.png` (final), `w4d/d1.png` (the reflectio
   see-through, so they show through it; Source water is opaque and covered them, leaving only a wavy red copy in
   the refraction (seen in the editor test battle with ships selected). While the last frame drew Source water,
   each such draw (model, 2D quad, 2D or 3D line) is now held back with a captured D3DSBT_ALL state block and drawn
-  right after the water, or at the end of the scene if no water came. They aren't reflected. Difference left: a
-  held-back ring is drawn after the ships, so it crosses a hull where DX7's ring went under it.
+  right after the water, or at the end of the scene if DrawWater was not called. They aren't reflected. Difference
+  left: a held-back ring is drawn after the ships, so it crosses a hull where DX7's ring went under it.
+  DrawWater is still called when the camera is over the middle of an island and the lists hold no water triangles.
+  That used to set "water was drawn" and then return, and the end-of-scene flush treated that flag as "already
+  drawn" and threw the held overlays away. Health bars and the other 0..0-depth UI vanished; the screen-edge HUD
+  is drawn at depth 0..1, so it stayed. Those overlays are now drawn at that return, and a leftover at the end of
+  the scene is drawn instead of dropped. Checked on the A/B save with the camera inland (2026-12-14): the log
+  drew the held overlays every frame, and selecting the Capitol showed its green bar and the territory lines
+  across the middle of the view.
 - Unexplored water. The engine darkens terrain by its shade (vertex colour = material x shade; shade is 1.0 on all
   visible water, 0 in unexplored areas). Shader and Source water added the sky or screen reflection and sun glints
   on top regardless, so unexplored sea showed grey speckles (Shader) or full mottled water (Source). Both shaders

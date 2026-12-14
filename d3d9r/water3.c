@@ -163,15 +163,26 @@ static void draw_deferred(IDirect3DDevice9 *d)    /* the held-back overlays, eac
     g_ndef = 0; g_dnv = g_dni = 0;
 }
 
-/* the scene is ending and no water came after the held-back overlays: draw them now */
+/* Draw the held-back overlays and put the device back. water_done means DrawWater ran, not that the water
+ * covered the view: with no water triangles (the camera over the middle of an island) the old flush threw
+ * these away, so health bars and the other 0..0-depth UI never appeared. The screen-edge HUD is drawn at
+ * depth 0..1, so it was never held back. */
+static void draw_deferred_restored(IDirect3DDevice9 *d)
+{
+    if (!g_ndef || d != g_ddev || !X_sb()) return;
+    IDirect3DStateBlock9_Capture(X_sb());
+    draw_deferred(d);
+    IDirect3DStateBlock9_Apply(X_sb());
+}
+
+/* the scene is ending with held-back overlays still undrawn */
 void wrec_flush(DevState *s)
 {
     if (!g_ndef) return;
-    if (g_l[g_cur].water_done || !s || !s->dev || s->dev != g_ddev || !X_sb()) { g_ndef = 0; g_dnv = g_dni = 0; return; }
+    if (!s || !s->dev) { g_ndef = 0; g_dnv = g_dni = 0; return; }
     ms_gpu(s);
-    IDirect3DStateBlock9_Capture(X_sb());
-    draw_deferred(s->dev);
-    IDirect3DStateBlock9_Apply(X_sb());
+    draw_deferred_restored(s->dev);
+    if (g_ndef) { g_ndef = 0; g_dnv = g_dni = 0; }   /* no state block: don't keep them forever */
 }
 
 void wrec_main(GEScreenRecord *rc)                /* DrawTerrainMesh: the main camera's view for this frame */
@@ -686,7 +697,13 @@ int water3_draw(void *self, DevState *s, GEScreenRecord *rc, uint8_t *m, uint8_t
     /* the water plane: mean height of the drawn water vertices along world up */
     double sum = 0; unsigned cnt = 0;
     for (uint32_t i = 0; i < nmats; i++) { water_list(s, m, mats + i * 0x34 + 0x14, ax[2], &sum, &cnt); water_list(s, m, mats + i * 0x34 + 0x24, ax[2], &sum, &cnt); }
-    if (!cnt) return 1;
+    if (!cnt) {
+        /* DrawWater ran but nothing is on screen. The overlays were held back for a pass that will not happen. */
+        static unsigned n; unsigned held = g_ndef;
+        draw_deferred_restored(d);
+        if (held && (n++ < 4 || n % 300 == 0)) d9log("water3: no water in view, drew %u held overlays", held);
+        return 1;
+    }
     float h = (float)(sum / cnt);
     const float *U = ax[2];
     /* view space = camera space with y/z swapped */
@@ -808,7 +825,7 @@ int water3_draw(void *self, DevState *s, GEScreenRecord *rc, uint8_t *m, uint8_t
     }
     /* back to the engine's state; stage 0 as the texture cache believes it is */
     IDirect3DStateBlock9_Apply(X.sb);
-    if (g_ndef) { draw_deferred(d); IDirect3DStateBlock9_Apply(X.sb); }   /* held-back overlays, on top of the water */
+    draw_deferred_restored(d);   /* held-back overlays, on top of the water */
     if (lasttex) settex(self, lasttex, id);
     LARGE_INTEGER q1; QueryPerformanceCounter(&q1);
     g_w3_ticks += q1.QuadPart - q0.QuadPart; g_w3_n++;
