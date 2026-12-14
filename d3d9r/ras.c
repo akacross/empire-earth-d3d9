@@ -337,7 +337,22 @@ static void apply_viewport(DevState *s, int x, int y, int w, int h, float zn, fl
     if (zf < zn) zf = zn;
     static float lzn = -1, lzf = -1; static int nlog;
     if ((zn != lzn || zf != lzf) && nlog < 8) { nlog++; d9log("SetViewport: z range %.2f..%.2f", zn, zf); lzn = zn; lzf = zf; }
-    D3DVIEWPORT9 v = { (DWORD)x, (DWORD)y, (DWORD)w, (DWORD)h, zn, zf };
+    unsigned tw = (unsigned)w, th = (unsigned)h;
+    if (s->ms_rt) rs_size(s, &tw, &th);
+    D3DVIEWPORT9 v;
+    if (s->ms_rt && s->bbw && s->bbh && (tw != s->bbw || th != s->bbh)) {
+        v.X = (DWORD)((uint64_t)x * tw / s->bbw);
+        v.Y = (DWORD)((uint64_t)y * th / s->bbh);
+        v.Width = (DWORD)((uint64_t)w * tw / s->bbw);
+        v.Height = (DWORD)((uint64_t)h * th / s->bbh);
+        if (!v.Width) v.Width = 1;
+        if (!v.Height) v.Height = 1;
+        if (v.X >= tw) v.X = tw - 1;
+        if (v.Y >= th) v.Y = th - 1;
+        if (v.X + v.Width > tw) v.Width = tw - v.X;
+        if (v.Y + v.Height > th) v.Height = th - v.Y;
+    } else v = (D3DVIEWPORT9){ (DWORD)x, (DWORD)y, (DWORD)w, (DWORD)h, 0, 0 };
+    v.MinZ = zn; v.MaxZ = zf;
     HRESULT vhr = IDirect3DDevice9_SetViewport(s->dev, &v);
     { extern int g_w3trace; if (g_w3trace == 2) { D3DVIEWPORT9 g; IDirect3DDevice9_GetViewport(s->dev, &g);
         d9log("trace: viewport z %.2f..%.2f hr %08lx, device has %.4f..%.4f", zn, zf, vhr, g.MinZ, g.MaxZ); } }
@@ -674,6 +689,7 @@ void ctl_hook(DevState *s)
         else if (!strcmp(cmd, "msaa")) { g_msaa_want = (int)a; continue; }   /* test: switch MSAA without the menu */
         else if (!strncmp(cmd, "w3", 2) && cmd[2] == '_') { water3_ctl(cmd + 3, (int)a); continue; }
         else if (!strcmp(cmd, "water")) { g_opt_water = (int)a; d9log("ctl: water %d", g_opt_water); continue; }   /* test: water mode, not saved */
+        else if (!strcmp(cmd, "scale")) { g_opt_scale = (int)a; d9log("ctl: scale %d", g_opt_scale); continue; }   /* test: render scale percent, not saved */
         else if (!strcmp(cmd, "textblend")) { extern int g_textblend; g_textblend = (int)a; d9log("ctl: textblend %d", g_textblend); continue; }   /* test: GDI text blend on/off */
         else if (!strcmp(cmd, "ui")) { extern int uiopts_apply(void); uiopts_apply(); continue; }
         else if (!strcmp(cmd, "char")) { PostMessageA(s->hwnd, WM_CHAR, (WPARAM)a, 1); resume = now + 60; }   /* text fields */
@@ -1315,7 +1331,9 @@ static void overlay_begin(DevState *s, Saved *sv, IDirect3DTexture9 *t, int blen
     IDirect3DDevice9_SetRenderState(d, D3DRS_FILLMODE, D3DFILL_SOLID);
     IDirect3DDevice9_SetRenderState(d, D3DRS_SCISSORTESTENABLE, FALSE);
     IDirect3DDevice9_SetRenderState(d, D3DRS_CLIPPING, TRUE);
-    D3DVIEWPORT9 vp = {0, 0, s->bbw, s->bbh, 0, 1};
+    unsigned rw = s->bbw, rh = s->bbh;
+    rs_size(s, &rw, &rh);
+    D3DVIEWPORT9 vp = {0, 0, rw, rh, 0, 1};
     IDirect3DDevice9_SetViewport(d, &vp);
 }
 
@@ -1644,9 +1662,13 @@ static int text_gdi_blend(Ras *r, DevState *s, int w, int h, int qx, int qy, int
     IDirect3DTexture9_GetSurfaceLevel(copy, 0, &cs);
     if (s->ms_rt) { ms_gpu(s); src = s->ms_rt; }
     else src = s->back->d3dsurf;
-    RECT to = {0, 0, cr.right - cr.left, cr.bottom - cr.top};
+    RECT to = {0, 0, cr.right - cr.left, cr.bottom - cr.top}, from = cr;
+    rs_rect(s, &from);
     LONGLONG tc = prof_now();
-    HRESULT hr = IDirect3DDevice9_StretchRect(s->dev, src, &cr, cs, &to, D3DTEXF_POINT);   /* inside the scene: fine on DXVK */
+    unsigned rtw = s->bbw, rth = s->bbh;
+    rs_size(s, &rtw, &rth);
+    HRESULT hr = IDirect3DDevice9_StretchRect(s->dev, src, &from, cs, &to,
+                                              (rtw == s->bbw && rth == s->bbh) ? D3DTEXF_POINT : D3DTEXF_LINEAR);   /* inside the scene: fine on DXVK */
     prof_add(P_TEXTCOPY, tc, 1);
     IDirect3DSurface9_Release(cs);
     if (FAILED(hr)) { static int n; if (!n++) d9log("text: copy under the string failed %08lx", hr); return 0; }
@@ -1679,7 +1701,9 @@ static int text_gdi_blend(Ras *r, DevState *s, int w, int h, int qx, int qy, int
     };
 #undef C3
     IDirect3DDevice9_SetPixelShaderConstantF(d, 0, pc[0], 7);
-    IDirect3DDevice9_SetScissorRect(d, &cr);                 /* only where the copy is */
+    RECT scis = cr;
+    rs_rect(s, &scis);
+    IDirect3DDevice9_SetScissorRect(d, &scis);               /* only where the copy is, in target pixels */
     IDirect3DDevice9_SetRenderState(d, D3DRS_SCISSORTESTENABLE, TRUE);
     overlay_quad(s, (float)qx, (float)qy, (float)w, (float)h, (float)w / s->txt_w, (float)h / s->txt_h);
     IDirect3DDevice9_SetVertexShader(d, ovs);
@@ -1780,6 +1804,7 @@ static long text_overlay(Ras *r, DevState *s, uint8_t *t, const GERect *clip)
         if (sc.right > (LONG)s->bbw) sc.right = s->bbw;
         if (sc.bottom > (LONG)s->bbh) sc.bottom = s->bbh;
         if (sc.right <= sc.left || sc.bottom <= sc.top) { overlay_end(s, &sv); return GE_OK; }
+        rs_rect(s, &sc);
         IDirect3DDevice9_SetScissorRect(s->dev, &sc);
         IDirect3DDevice9_SetRenderState(s->dev, D3DRS_SCISSORTESTENABLE, TRUE);
     }
@@ -1925,6 +1950,7 @@ long ras_fill_back(Surf *dstsurf, const RECT *r0, uint32_t argb)
         if (rr.top < 0) rr.top = 0;
         if (rr.right > (LONG)s->bbw) rr.right = s->bbw;
         if (rr.bottom > (LONG)s->bbh) rr.bottom = s->bbh;
+        if (t == s->ms_rt) rs_rect(s, &rr);
         if (rr.right > rr.left && rr.bottom > rr.top) IDirect3DDevice9_ColorFill(s->dev, t, &rr, argb);
         return GE_OK;
     }

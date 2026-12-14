@@ -66,8 +66,8 @@ antialiasing=1
 antialiasing_samples=4   ; 2 to 16, as far as the card supports
 ```
 
-Five more options are in the same screen, in the middle of the Model Detail / Effect Detail box:
-**Borderless Window**, **Frame Cap**, **Anisotropic Filter**, **Water** and **Gamma**. A multi-value option moves to its next
+Six more options are in the same screen, in the middle of the Model Detail / Effect Detail box:
+**Borderless Window**, **Frame Cap**, **Anisotropic Filter**, **Water**, **Gamma** and **Render Scale**. A multi-value option moves to its next
 value with each click, and its label shows the value. Each applies at once and is saved in the same file. All are
 off by default, which renders exactly as before.
 
@@ -79,6 +79,7 @@ water=0          ; 0 classic, 1 shader water (waves, sun glints, Fresnel), 2 als
                  ; 3 Source-style: mirrored replay reflections of ships/buildings, refraction, depth tint, foam
                  ; water_reflect_res=2 water_wave/specular/reflect/refract/depth/foam/tile=100 (% of default)
 gamma=100        ; 100 = 1.0; 80..140 in the menu (a shader pass; needs d3dcompiler_47.dll, part of Windows 10+ and Proton)
+render_scale=100 ; 100 = the game's resolution; 50, 75, 125, 150, 200 in the menu (25..200 here)
 ```
 
 The antialiasing box is off by default, which renders exactly as before. Cancel doesn't undo it: the box applies as soon as

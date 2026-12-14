@@ -146,8 +146,10 @@ typedef struct DevState {
     void *d7tex;                 /* texture bound through the IDirect3DDevice7 stand-in, until the engine binds one */
     DWORD vp2d[2];               /* viewport size the loaded 2D projection was built for */
     void *d7tex_com[2];          /* surfaces bound through IDirect3DDevice7::SetTexture, for GetTexture */
-    /* MSAA (msaa.c): drawing goes to ms_rt/ms_z; the back buffer is resolved from it when read */
-    IDirect3DSurface9 *ms_rt, *ms_z, *auto_z;
+    /* Off-screen colour target (msaa.c). MSAA, a render scale other than 100%, or both. The back buffer
+       stays the game's size: it is resolved from ms_rt when read or presented. ms_resolve is the
+       non-multisampled copy used when a multisampled target also has to change size. */
+    IDirect3DSurface9 *ms_rt, *ms_z, *ms_resolve, *auto_z;
     int ms_n, ms_dirty, back_dirty;
 } DevState;
 
@@ -345,6 +347,8 @@ static inline void ms_read(DevState *s) { if (s->ms_dirty) ms_read_(s); }       
 static inline void ms_write(DevState *s) { ms_read(s); if (s->ms_rt) s->back_dirty = 1; }   /* before writing it */
 DevState *ms_back_dev(const void *backsurf);
 void ms_frame(DevState *s);
+void rs_size(const DevState *s, unsigned *w, unsigned *h);   /* the target draws go to, in pixels */
+void rs_rect(const DevState *s, RECT *r);                    /* back-buffer pixels -> that target */
 void ms_drop(DevState *s);
 
 #endif

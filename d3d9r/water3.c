@@ -749,7 +749,9 @@ int water3_draw(void *self, DevState *s, GEScreenRecord *rc, uint8_t *m, uint8_t
     IDirect3DDevice9_GetRenderTarget(d, 0, &rt0);
     IDirect3DDevice9_GetDepthStencilSurface(d, &ds0);
     IDirect3DDevice9_GetViewport(d, &vp0);
-    float sx = (float)X.w / (float)X.bw, sy = (float)X.h / (float)X.bh;
+    unsigned rtw = s->bbw, rth = s->bbh;
+    rs_size(s, &rtw, &rth);
+    float sx = rtw ? (float)X.w / (float)rtw : 1, sy = rth ? (float)X.h / (float)rth : 1;
     D3DVIEWPORT9 vp = {(DWORD)(vp0.X * sx), (DWORD)(vp0.Y * sy), (DWORD)(vp0.Width * sx + 0.5f), (DWORD)(vp0.Height * sy + 0.5f), vp0.MinZ, vp0.MaxZ};
     if (vp.X + vp.Width > X.w) vp.Width = X.w - vp.X;
     if (vp.Y + vp.Height > X.h) vp.Height = X.h - vp.Y;
@@ -788,7 +790,7 @@ int water3_draw(void *self, DevState *s, GEScreenRecord *rc, uint8_t *m, uint8_t
     float tile = 0.54f * K.tile / 100.0f;
     float Tc[4] = {tm, 0.30f * K.wave / 100.0f, 2.5f, 1.6f};
     float sun[4] = {1.0f, 0.93f, 0.78f, 0.24f * K.spec / 100.0f};   /* 0.6 saturated the wave glints to white */
-    float scr[4] = {1.0f / s->bbw, 1.0f / s->bbh, 0.70f * K.refl / 100.0f, 0.035f * K.refr / 100.0f};
+    float scr[4] = {rtw ? 1.0f / (float)rtw : 1, rth ? 1.0f / (float)rth : 1, 0.70f * K.refl / 100.0f, 0.035f * K.refr / 100.0f};
     float prm[4] = {tile, 900.0f, 0.03f * K.wave / 100.0f, 0.05f * K.depth / 100.0f};
     float dm[4] = {DMAX, 0.9f * K.foam / 100.0f, (float)K.dbg, 0};
     D3DMATRIX vpt; xpose(&vpt, &VP);

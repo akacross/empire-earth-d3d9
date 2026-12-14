@@ -92,17 +92,16 @@ default. The settings are read when the renderer starts, and applied between fra
   - Measured at 1.40: the desktop capture's mean over a patch is 0.2253. The back buffer gives 0.1447, and
     0.2260 with pow(1/1.4) applied (`re-work/shots/ui4`). The renderer's own D9R_SHOTDIR / ctl shots are taken
     before the pass, so they show the uncorrected frame.
-- **Render scale: not implemented.** Why it is more than a scaled render target:
-  - The engine draws its 2D and interface parts as pre-transformed (XYZRHW) vertices in back-buffer pixels. The
-    viewport doesn't apply to those, so every 2D draw path would have to rescale its positions.
-  - It also writes the back buffer with the CPU (locks, GDI DCs, copies).
-  - Splitting it as "3D at scale, 2D native" needs a resolve point between the world and the interface. Set2DMode
-    is the candidate, but the world and HUD interleave (terrain highlight, overlays and the 0..0 depth window
-    after the world pass).
-  - The MSAA dual-target model (`ms_gpu`/`ms_read`) is the right frame for it: the scaled target would play
-    `ms_rt`'s part, resolved with a LINEAR StretchRect. But first the 3D viewport/projection scaling and the
-    pre-transformed 2D rescale have to be found and handled.
-  - Picking is unaffected as long as the engine's own coordinates stay in back-buffer units.
+- **Render scale** (`render_scale`, percent, 100 = off): the swap chain stays the game's size, so locks, GDI and
+  picking keep back-buffer coordinates. Drawing goes to `ms_rt` at that percentage (the same target MSAA uses;
+  with both on, the target is multisampled at the scaled size, resolved, then stretched). Viewports are scaled
+  on the way to the device. 2D draws that go through the ortho projection keep logical pixel positions, and the
+  scaled viewport places them. XYZRHW draws through the D3D7 shim are copied and scaled, because the viewport
+  does not move them. A size change uses LINEAR; an equal size stays `D3DTEXF_NONE`, so 100% with MSAA off
+  creates no target and 100% with MSAA on resolves exactly as before. The menu cycles 100, 75, 50, 125, 150, 200.
+  `ctl scale N` sets it for the running game and does not save it. Checked at 50% (2026-12-14): the draw target
+  was 960x540 for a 1920x1080 back buffer, the main menu's Game Tools button stayed within 1000 pixels of the
+  reference at 12% fuzz, and the inland save's HUD still sat on the frame.
 
 ### Video Settings controls (`d3d9r/uiopts.c`): working
 

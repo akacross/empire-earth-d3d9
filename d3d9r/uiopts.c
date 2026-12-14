@@ -48,6 +48,7 @@ static Opt OPTS[] = {
     {39002, "Anisotropic Filter", &g_opt_af, 5, {0, 2, 4, 8, 16}, "%dx", "anisotropy", "Sharper textures on surfaces seen at an angle, such as distant terrain. Each click picks the next level."},
     {39006, "Water", &g_opt_water, 4, {0, 1, 2, 3}, "%d", "water", "Water: Classic is the original look; Shader adds moving waves, sun glints and sky reflection; Reflections also mirrors the shore; Source adds true mirrored reflections of ships and buildings, refraction and depth."},
     {39004, "Gamma", &g_opt_gamma, 7, {100, 110, 120, 130, 140, 80, 90}, "%d.%02d", "gamma", "Brighten or darken the picture (only the game, not the desktop). Each click picks the next value."},
+    {39005, "Render Scale", &g_opt_scale, 6, {100, 75, 50, 125, 150, 200}, "%d%%", "render_scale", "Draw at this percentage of the resolution, then scale to the screen. 100% matches the original. Lower is faster and higher is sharper. The interface stays put."},
 };
 #define NOPTS (int)(sizeof OPTS / sizeof OPTS[0])
 #define ENTRY_ALLOC 0x400                         /* UIControlsTable is smaller than this (fields up to ~0x160) */
@@ -59,6 +60,7 @@ static void opt_label(const Opt *o, char *s, size_t n)
 {
     int x = *o->var;
     if (!o->fmt) snprintf(s, n, "%s", o->name);
+    else if (!strcmp(o->key, "render_scale")) snprintf(s, n, "%s: %d%%", o->name, x);
     else if (x == o->vals[0]) snprintf(s, n, "%s: %s", o->name, strcmp(o->key, "water") ? "Off" : "Classic");
     else if (!strcmp(o->key, "water")) snprintf(s, n, "%s: %s", o->name, x == 1 ? "Shader" : x == 2 ? "Reflections" : "Source");
     else if (!strcmp(o->key, "gamma")) snprintf(s, n, "%s: %d.%02d", o->name, x / 100, x % 100);

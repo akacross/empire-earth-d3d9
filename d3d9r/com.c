@@ -338,7 +338,22 @@ HRESULT WINAPI COMM(d3d7, 10)(void *self, DWORD n, const D3DRECT *r, DWORD flags
     DevState *s = DS(self); NODEV(s);
     if (!s->zbuf) flags &= ~(D3DCLEAR_ZBUFFER | D3DCLEAR_STENCIL);
     if (flags & D3DCLEAR_TARGET) ms_gpu(s);
-    return IDirect3DDevice9_Clear(s->dev, n, r, flags, c, z, st);
+    D3DRECT tmp[32];
+    const D3DRECT *rr = r;
+    if (n && n <= 32 && r && s->ms_rt) {
+        unsigned tw, th;
+        rs_size(s, &tw, &th);
+        if (tw != s->bbw || th != s->bbh) {
+            for (DWORD i = 0; i < n; i++) {
+                tmp[i].x1 = (LONG)((int64_t)r[i].x1 * (int)tw / (int)s->bbw);
+                tmp[i].y1 = (LONG)((int64_t)r[i].y1 * (int)th / (int)s->bbh);
+                tmp[i].x2 = (LONG)((int64_t)r[i].x2 * (int)tw / (int)s->bbw);
+                tmp[i].y2 = (LONG)((int64_t)r[i].y2 * (int)th / (int)s->bbh);
+            }
+            rr = tmp;
+        }
+    }
+    return IDirect3DDevice9_Clear(s->dev, n, rr, flags, c, z, st);
 }
 
 static D3DTRANSFORMSTATETYPE xf7(DWORD t) { return t == 1 ? D3DTS_WORLD : t >= 4 && t <= 6 ? D3DTS_WORLDMATRIX(t - 3) : (D3DTRANSFORMSTATETYPE)t; }
@@ -355,8 +370,38 @@ HRESULT WINAPI COMM(d3d7, 12)(void *self, DWORD t, D3DMATRIX *m)
     DevState *s = DS(self); NODEV(s);
     return IDirect3DDevice9_GetTransform(s->dev, xf7(t), m);
 }
-HRESULT WINAPI COMM(d3d7, 13)(void *self, const D3DVIEWPORT9 *v) { SEEN(2, 13); DevState *s = DS(self); NODEV(s); return IDirect3DDevice9_SetViewport(s->dev, v); }
-HRESULT WINAPI COMM(d3d7, 15)(void *self, D3DVIEWPORT9 *v) { SEEN(2, 15); DevState *s = DS(self); NODEV(s); return IDirect3DDevice9_GetViewport(s->dev, v); }
+HRESULT WINAPI COMM(d3d7, 13)(void *self, const D3DVIEWPORT9 *v)
+{
+    SEEN(2, 13);
+    DevState *s = DS(self); NODEV(s);
+    D3DVIEWPORT9 sv = *v;
+    unsigned tw, th;
+    rs_size(s, &tw, &th);
+    if (s->bbw && s->bbh && (tw != s->bbw || th != s->bbh)) {
+        sv.X = (DWORD)((uint64_t)v->X * tw / s->bbw);
+        sv.Y = (DWORD)((uint64_t)v->Y * th / s->bbh);
+        sv.Width = (DWORD)((uint64_t)v->Width * tw / s->bbw);
+        sv.Height = (DWORD)((uint64_t)v->Height * th / s->bbh);
+        if (!sv.Width) sv.Width = 1;
+        if (!sv.Height) sv.Height = 1;
+    }
+    return IDirect3DDevice9_SetViewport(s->dev, &sv);
+}
+HRESULT WINAPI COMM(d3d7, 15)(void *self, D3DVIEWPORT9 *v)
+{
+    SEEN(2, 15);
+    DevState *s = DS(self); NODEV(s);
+    HRESULT hr = IDirect3DDevice9_GetViewport(s->dev, v);
+    unsigned tw, th;
+    rs_size(s, &tw, &th);
+    if (SUCCEEDED(hr) && s->bbw && s->bbh && tw && th && (tw != s->bbw || th != s->bbh)) {
+        v->X = (DWORD)((uint64_t)v->X * s->bbw / tw);
+        v->Y = (DWORD)((uint64_t)v->Y * s->bbh / th);
+        v->Width = (DWORD)((uint64_t)v->Width * s->bbw / tw);
+        v->Height = (DWORD)((uint64_t)v->Height * s->bbh / th);
+    }
+    return hr;
+}
 HRESULT WINAPI COMM(d3d7, 16)(void *self, const D3DMATERIAL9 *m) { SEEN(2, 16); DevState *s = DS(self); NODEV(s); return IDirect3DDevice9_SetMaterial(s->dev, m); }
 HRESULT WINAPI COMM(d3d7, 17)(void *self, D3DMATERIAL9 *m) { SEEN(2, 17); DevState *s = DS(self); NODEV(s); return IDirect3DDevice9_GetMaterial(s->dev, m); }
 HRESULT WINAPI COMM(d3d7, 18)(void *self, DWORD i, const D3DLIGHT9 *l) { SEEN(2, 18); DevState *s = DS(self); NODEV(s); return IDirect3DDevice9_SetLight(s->dev, i, l); }
@@ -519,6 +564,36 @@ static void probe_d7draw(DevState *s, DWORD fvf, const void *v, DWORD n)
     d9log("probe: dumped %s", path);
 }
 
+static UINT fvf_stride(DWORD fvf);
+/* XYZRHW positions are already in back-buffer pixels, and the viewport does not move them. A smaller or
+ * larger draw target needs those pixels scaled. The engine's buffer is left alone. */
+static void *scale_rhw(DevState *s, DWORD fvf, void *v, UINT n)
+{
+    if (!v || !n || (fvf & 0x0e) != 0x04 || !s->ms_rt || !s->bbw || !s->bbh) return v;
+    unsigned tw, th;
+    rs_size(s, &tw, &th);
+    if (tw == s->bbw && th == s->bbh) return v;
+    UINT stride = fvf_stride(fvf);
+    if (stride < 8) return v;
+    static uint8_t *buf;
+    static UINT cap;
+    UINT bytes = stride * n;
+    if (bytes > cap) {
+        uint8_t *q = (uint8_t *)realloc(buf, bytes);
+        if (!q) return v;
+        buf = q;
+        cap = bytes;
+    }
+    memcpy(buf, v, bytes);
+    float sx = (float)tw / (float)s->bbw, sy = (float)th / (float)s->bbh;
+    for (UINT i = 0; i < n; i++) {
+        float *p = (float *)(buf + (size_t)i * stride);
+        p[0] *= sx;
+        p[1] *= sy;
+    }
+    return buf;
+}
+
 HRESULT WINAPI COMM(d3d7, 25)(void *self, D3DPRIMITIVETYPE t, DWORD fvf, void *v, DWORD n, DWORD flags)   /* DrawPrimitive */
 {
     SEEN(2, 25);
@@ -530,6 +605,7 @@ HRESULT WINAPI COMM(d3d7, 25)(void *self, D3DPRIMITIVETYPE t, DWORD fvf, void *v
     d7draw_begin(s, t, fvf, n, &f);
     if (g_probe) probe_d7draw(s, fvf, v, n);
     ms_gpu(s);
+    v = scale_rhw(s, fvf, v, n);
     HRESULT hr = IDirect3DDevice9_DrawPrimitiveUP(s->dev, t, p, v, fvf_stride(fvf));
     d7draw_end(s, &f);
     LeaveCriticalSection(&g_ras.cs);
@@ -545,6 +621,7 @@ HRESULT WINAPI COMM(d3d7, 26)(void *self, D3DPRIMITIVETYPE t, DWORD fvf, void *v
     StageFix f;
     d7draw_begin(s, t, fvf, nv, &f);
     ms_gpu(s);
+    v = scale_rhw(s, fvf, v, nv);
     HRESULT hr = IDirect3DDevice9_DrawIndexedPrimitiveUP(s->dev, t, 0, nv, p, idx, D3DFMT_INDEX16, v, fvf_stride(fvf));
     d7draw_end(s, &f);
     LeaveCriticalSection(&g_ras.cs);
