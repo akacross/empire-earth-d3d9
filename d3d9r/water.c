@@ -133,7 +133,7 @@ static void grab_frame(DevState *s)
     if (!W.frame) return;
     IDirect3DSurface9 *dst, *src = NULL;
     IDirect3DTexture9_GetSurfaceLevel(W.frame, 0, &dst);
-    if (s->ms_rt) { ms_gpu(s); src = s->ms_rt; }  /* ms_rt is current after ms_gpu */
+    if (s->ms_rt) { ms_gpu(s); src = rs_sample(s); }  /* resolved: StretchRect cannot scale a multisampled surface */
     else src = s->back->d3dsurf;
     if (s->in_scene) IDirect3DDevice9_EndScene(s->dev);
     HRESULT hr = IDirect3DDevice9_StretchRect(s->dev, src, NULL, dst, NULL, D3DTEXF_LINEAR);

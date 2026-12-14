@@ -48,6 +48,20 @@ static D3DTEXTUREFILTERTYPE rs_filter(const DevState *s)
     return (w == s->bbw && h == s->bbh) ? D3DTEXF_NONE : D3DTEXF_LINEAR;
 }
 
+/* A surface StretchRect can scale. A multisampled target has to be resolved to its own size first. */
+IDirect3DSurface9 *rs_sample(DevState *s)
+{
+    if (!s->ms_rt) return s->back ? s->back->d3dsurf : NULL;
+    D3DSURFACE_DESC d;
+    if (FAILED(IDirect3DSurface9_GetDesc(s->ms_rt, &d)) || d.MultiSampleType == D3DMULTISAMPLE_NONE) return s->ms_rt;
+    if (!s->ms_resolve) {
+        HRESULT hr = IDirect3DDevice9_CreateRenderTarget(s->dev, d.Width, d.Height, D3DFMT_X8R8G8B8, D3DMULTISAMPLE_NONE, 0, FALSE, &s->ms_resolve, NULL);
+        if (FAILED(hr)) { static int bad; if (!bad++) d9log("render scale: resolve surface failed %08lx", hr); return s->ms_rt; }
+    }
+    if (FAILED(IDirect3DDevice9_StretchRect(s->dev, s->ms_rt, NULL, s->ms_resolve, NULL, D3DTEXF_NONE))) return s->ms_rt;
+    return s->ms_resolve;
+}
+
 void ms_gpu_(DevState *s)
 {
     if (s->back_dirty) {
@@ -62,20 +76,8 @@ void ms_gpu_(DevState *s)
 
 void ms_read_(DevState *s)
 {
-    IDirect3DSurface9 *src = s->ms_rt;
-    D3DSURFACE_DESC d;
-    HRESULT hr = IDirect3DSurface9_GetDesc(s->ms_rt, &d);
-    if (SUCCEEDED(hr) && d.MultiSampleType != D3DMULTISAMPLE_NONE && (d.Width != s->bbw || d.Height != s->bbh)) {
-        if (!s->ms_resolve) {
-            hr = IDirect3DDevice9_CreateRenderTarget(s->dev, d.Width, d.Height, D3DFMT_X8R8G8B8, D3DMULTISAMPLE_NONE, 0, FALSE, &s->ms_resolve, NULL);
-            if (FAILED(hr)) { static int bad; if (!bad++) d9log("render scale: resolve surface failed %08lx", hr); s->ms_resolve = NULL; }
-        }
-        if (s->ms_resolve) {
-            hr = IDirect3DDevice9_StretchRect(s->dev, s->ms_rt, NULL, s->ms_resolve, NULL, D3DTEXF_NONE);
-            if (SUCCEEDED(hr)) src = s->ms_resolve;
-        }
-    }
-    hr = IDirect3DDevice9_StretchRect(s->dev, src, NULL, s->back->d3dsurf, NULL, rs_filter(s));
+    IDirect3DSurface9 *src = rs_sample(s);
+    HRESULT hr = IDirect3DDevice9_StretchRect(s->dev, src, NULL, s->back->d3dsurf, NULL, rs_filter(s));
     static unsigned n, bad;
     if (FAILED(hr) && !bad++) d9log("msaa: resolve failed %08lx", hr);
     if (++n == 1 || n % 5000 == 0) d9log("msaa: %u resolves", n);
@@ -119,6 +121,7 @@ static int ms_make(DevState *s, int n, UINT w, UINT h)
     hr = IDirect3DDevice9_StretchRect(s->dev, s->back->d3dsurf, NULL, s->ms_rt, NULL, f);
     if (FAILED(hr)) { d9log("msaa: StretchRect into the draw target failed %08lx: left off", hr); ms_drop(s); return 0; }
     IDirect3DDevice9_SetRenderTarget(s->dev, 0, s->ms_rt);
+    rs_viewport_to_target(s);
     if (s->ms_z) {
         IDirect3DDevice9_SetDepthStencilSurface(s->dev, s->ms_z);
         IDirect3DDevice9_Clear(s->dev, 0, NULL, D3DCLEAR_ZBUFFER | D3DCLEAR_STENCIL, 0, 1.0f, 0);
@@ -149,7 +152,10 @@ void ms_frame(DevState *s)
     if (s->ms_rt) {
         D3DSURFACE_DESC d;
         IDirect3DSurface9_GetDesc(s->ms_rt, &d);
-        if (want && s->ms_n == samples && d.Width == w && d.Height == h) return;
+        if (want && s->ms_n == samples && d.Width == w && d.Height == h) {
+            rs_viewport_to_target(s);   /* the engine does not re-send the viewport when only our target changed size */
+            return;
+        }
         ms_drop(s);
         if (!want) d9log("draw target: off");
     }

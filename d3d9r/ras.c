@@ -357,6 +357,19 @@ static void apply_viewport(DevState *s, int x, int y, int w, int h, float zn, fl
     { extern int g_w3trace; if (g_w3trace == 2) { D3DVIEWPORT9 g; IDirect3DDevice9_GetViewport(s->dev, &g);
         d9log("trace: viewport z %.2f..%.2f hr %08lx, device has %.4f..%.4f", zn, zf, vhr, g.MinZ, g.MaxZ); } }
 }
+/* The engine sets the viewport when it changes, not when we swap in a larger draw target. A 1920x1080
+   viewport left on a 3840x2160 target draws only the top-left quarter (the rest stays uninitialized). */
+void rs_viewport_to_target(DevState *s)
+{
+    if (!s->dev || !s->ms_rt || !s->bbw || !s->bbh || s->vpw <= 0 || s->vph <= 0) return;
+    unsigned tw, th;
+    rs_size(s, &tw, &th);
+    if (tw == s->bbw && th == s->bbh) return;
+    D3DVIEWPORT9 cur;
+    float zn = 0, zf = 1;
+    if (SUCCEEDED(IDirect3DDevice9_GetViewport(s->dev, &cur))) { zn = cur.MinZ; zf = cur.MaxZ; }
+    apply_viewport(s, s->vpx, s->vpy, s->vpw, s->vph, zn, zf);
+}
 void TC SLOT(ras, 62)(void *self, const uint8_t *vp, unsigned long id)   /* SetViewport */
 {
     E.Ras_SetViewport(self, vp, id);

@@ -104,7 +104,11 @@ default. The settings are read when the renderer starts, and applied between fra
   creates no target and 100% with MSAA on resolves exactly as before. The menu cycles 100, 75, 50, 125, 150, 200.
   `ctl scale N` sets it for the running game and does not save it. Checked at 50% (2026-12-14): the draw target
   was 960x540 for a 1920x1080 back buffer, the main menu's Game Tools button stayed within 1000 pixels of the
-  reference at 12% fuzz, and the inland save's HUD still sat on the frame.
+  reference at 12% fuzz, and the inland save's HUD still sat on the frame. At 200% with antialiasing the target
+  is 3840x2160 and multisampled. The engine does not send the viewport again when that target appears, so a
+  1920x1080 viewport was left on it and only the top-left quarter of the picture was drawn (the rest was leftover
+  memory, including pieces of the Graphics screen). The logical viewport is put back onto the target whenever
+  the target is bound. A multisampled target is resolved before a scaled copy; StretchRect cannot do both at once.
 
 ### Video Settings controls (`d3d9r/uiopts.c`): working
 

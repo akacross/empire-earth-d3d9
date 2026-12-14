@@ -657,7 +657,7 @@ static void grab_frame(DevState *s)
 {
     IDirect3DSurface9 *dst, *src;
     IDirect3DTexture9_GetSurfaceLevel(X.frame, 0, &dst);
-    if (s->ms_rt) { ms_gpu(s); src = s->ms_rt; } else src = s->back->d3dsurf;
+    if (s->ms_rt) { ms_gpu(s); src = rs_sample(s); } else src = s->back->d3dsurf;
     if (s->in_scene) IDirect3DDevice9_EndScene(s->dev);
     HRESULT hr = IDirect3DDevice9_StretchRect(s->dev, src, NULL, dst, NULL, D3DTEXF_LINEAR);
     if (s->in_scene) IDirect3DDevice9_BeginScene(s->dev);

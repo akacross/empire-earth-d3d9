@@ -349,6 +349,8 @@ DevState *ms_back_dev(const void *backsurf);
 void ms_frame(DevState *s);
 void rs_size(const DevState *s, unsigned *w, unsigned *h);   /* the target draws go to, in pixels */
 void rs_rect(const DevState *s, RECT *r);                    /* back-buffer pixels -> that target */
+void rs_viewport_to_target(DevState *s);                     /* ras.c: logical viewport onto that target */
+IDirect3DSurface9 *rs_sample(DevState *s);                   /* non-multisampled view of the draw target */
 void ms_drop(DevState *s);
 
 #endif
