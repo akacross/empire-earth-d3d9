@@ -1,5 +1,7 @@
 # Empire Earth D3D9 renderer
 
+For a native 64-bit reimplementation of Empire Earth and The Art of Conquest, see [OpenEE64](https://github.com/Empire-Unearthed/OpenEE64).
+
 A Direct3D 9 renderer for **Empire Earth: The Art of Conquest**, as an alternative to the game's DirectX 7
 renderer (`DX7HRTnLDisplay.dll`, "Direct3D Hardware TnL").
 
